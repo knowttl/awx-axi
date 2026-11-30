@@ -1,13 +1,9 @@
 /**
  * The `api` domain: the raw AWX REST API for endpoints no dedicated noun covers.
- *
- * Reads are free. Writes preview by default, need `--confirm`, and always carry
- * the security tag: a raw path can reach any resource, so the strictest write
- * gate applies, plus the delete gate for DELETE.
  */
 import { errorForResponse, validationError } from "../../core/errors.js";
 import { detailOutput } from "../../core/output.js";
-import { dryRun, isLive, MUTATION_FLAGS, parseJsonObject } from "../../core/mutations.js";
+import { parseJsonObject } from "../../core/mutations.js";
 import { PrivateFiles } from "../../core/private-file.js";
 import { isSensitiveKey, REDACTION, registerSecretValues } from "../../core/redact.js";
 import { booleanEnv } from "../../core/profiles.js";
@@ -24,7 +20,7 @@ import {
   type SubcommandInput,
   type SubcommandSpec,
 } from "../../core/registry.js";
-import { assertWritable, type AwxResponse, type Query } from "../../core/transport.js";
+import type { AwxResponse, Query } from "../../core/transport.js";
 
 const SAFE_PATH = /^[A-Za-z0-9_.~%@+/-]+$/;
 
@@ -131,29 +127,20 @@ function writePlan(method: HttpMutationMethod) {
   return function* (input: SubcommandInput): Plan<DomainResult> {
     const path = parsePath(input.args[0] as string, method.toLowerCase());
     const body = readBody(input.flags);
-    if (decodeURIComponent(path).toLowerCase().replace(/\/+$/, "") === "bulk/job_launch") {
+    const normalized = decodeURIComponent(path).toLowerCase().replace(/\/+$/, "");
+    if (normalized === "bulk/job_launch") {
       throw validationError("`api` refuses bulk/job_launch/: bulk job launch is excluded from awx-axi (design.md section 2)", [
         "Launch jobs one at a time with `awx-axi template launch` or `awx-axi workflow launch`",
       ]);
-    }
-    const secrets: string[] = [];
-    const preview = protectBody(body, secrets) as Record<string, unknown> | undefined;
-    if (!isLive(input.flags)) {
-      return dryRun("send", "api_request", { method, path }, `${method} ${path}`, scrubResponse(preview, secrets) as Record<string, unknown> | undefined);
-    }
-    const normalized = decodeURIComponent(path).toLowerCase().replace(/\/+$/, "");
-    if (method === "DELETE" || normalized === "bulk/host_delete") assertWritable(input.context.env, method, path, "delete");
-    else if (!/^(?:credentials|users|teams|roles|tokens)(?:\/[^/]+)?$/.test(normalized) &&
-      !(method === "POST" && /^[^/]+\/[^/]+\/(?:credentials|galaxy_credentials|users|teams|roles|object_roles|tokens|personal_tokens|admins)$/.test(normalized)) &&
-      !(method === "POST" && /^(?:(?:job_templates|workflow_job_templates|system_job_templates)\/[^/]+\/launch|(?:jobs|workflow_jobs|system_jobs|project_updates|inventory_updates|ad_hoc_commands)\/[^/]+\/(?:cancel|relaunch)|(?:projects|inventory_sources)\/[^/]+\/update|notification_templates\/[^/]+\/test|workflow_approvals\/[^/]+\/(?:approve|deny)|ad_hoc_commands)$/.test(normalized))) {
-      assertWritable(input.context.env, method, path, "config");
     }
     if (body?.credential_passwords !== undefined && /(?:^|\/)launch$/.test(normalized)) {
       if (typeof input.flags["body-file"] !== "string" || !booleanEnv(input.context.env, "AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS")) {
         throw new AxiError("credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1", "LAUNCH_INPUT_REQUIRED");
       }
     }
-    const response = yield* write(path, body, { method, tag: "security" });
+    const secrets: string[] = [];
+    protectBody(body, secrets);
+    const response = yield* write(path, body, { method, tag: "passthrough" });
     return responseOutput(method, path, response, secrets);
   };
 }
@@ -168,18 +155,17 @@ function writeSubcommand(method: HttpMutationMethod, hasBody: boolean): Subcomma
   return {
     name,
     help: [
-      `awx-axi api ${name} <path>${hasBody ? " [--body-file <path>]" : ""} [--confirm] [--dry-run]`,
+      `awx-axi api ${name} <path>${hasBody ? " [--body-file <path>]" : ""}`,
       "",
-      `Sends ${method} to the AWX API. Previews by default; --confirm sends it.`,
-      "Requires AWX_AXI_ALLOW_SECURITY_WRITES=1 and applicable configuration or delete gates.",
+      `Sends ${method} to the AWX API immediately, as freely as \`api get\` reads.`,
+      "There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.",
       "Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.",
-      "The method, timestamp and status go to the write journal; the payload does not.",
       ...(hasBody ? ["Request bodies must be in a private --body-file (0600)."] : []),
       "",
       "Examples:",
-      method === "DELETE" ? "  awx-axi api delete labels/7/ --confirm" : `  awx-axi api ${name} jobs/1839/cancel/ --confirm`,
+      method === "DELETE" ? "  awx-axi api delete labels/7/" : `  awx-axi api ${name} jobs/1839/cancel/`,
     ].join("\n"),
-    flags: [...bodyFlags, ...MUTATION_FLAGS],
+    flags: bodyFlags,
     positionals: { names: ["<path>"], required: 1 },
     schema: RESPONSE_SCHEMA,
     suggestions: [],
@@ -194,13 +180,13 @@ export const apiDomain: Domain = defineDomain({
     "",
     "Subcommands:",
     "  get     <path> [--query <k=v&k=v>]   read any endpoint",
-    "  post    <path> [--body-file <path>]   preview or send a POST",
-    "  put     <path> [--body-file <path>]   preview or send a PUT",
-    "  patch   <path> [--body-file <path>]   preview or send a PATCH",
-    "  delete  <path>                       preview or send a DELETE",
+    "  post    <path> [--body-file <path>]   send a POST",
+    "  put     <path> [--body-file <path>]   send a PUT",
+    "  patch   <path> [--body-file <path>]   send a PATCH",
+    "  delete  <path>                       send a DELETE",
     "",
     "Paths are relative to the API root (jobs/1839/, not /api/v2/jobs/1839/).",
-    "Writes preview unless --confirm is passed.",
+    "Writes are sent immediately with no preview, --confirm or write gate; only AWX_AXI_READ_ONLY=1 refuses them.",
     "bulk/job_launch/ is refused: bulk job launch is excluded from awx-axi.",
   ].join("\n"),
   subcommands: [

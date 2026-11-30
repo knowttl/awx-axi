@@ -104,6 +104,34 @@ describe("mutation journal failures", () => {
   });
 });
 
+describe("passthrough writes", () => {
+  const send = (http: HttpTransport, method: "post" | "put" | "patch" | "delete") =>
+    method === "delete" ? http.delete("labels/7/", "passthrough") : http[method]("labels/7/", { name: "x" }, "passthrough");
+
+  it.each(["post", "put", "patch", "delete"] as const)("sends %s without write gates and without touching an insecure journal", async (method) => {
+    const directory = mkdtempSync(join(tmpdir(), "awx-journal-"));
+    journals.push(directory);
+    const path = join(directory, "writes.log");
+    new PrivateFiles().write(path, "");
+    chmodSync(path, 0o640);
+    const { fetch, calls } = fixtureFetch(["job-detail-terminal"]);
+    const http = new HttpTransport({ baseUrl: BASE, apiBasePath: "/api/v2/", readOnly: false, fetch, env: { AWX_AXI_WRITE_LOG: path } });
+    const result = await send(http, method);
+    expect(result.status).toBe(200);
+    expect(calls.map((call) => [call.method, call.url.href, call.body])).toEqual([
+      [method.toUpperCase(), `${BASE}/api/v2/labels/7/`, method === "delete" ? undefined : '{"name":"x"}'],
+    ]);
+    expect(readFileSync(path, "utf8")).toBe("");
+  });
+
+  it.each(["post", "put", "patch", "delete"] as const)("refuses %s when AWX_AXI_READ_ONLY is set", async (method) => {
+    const { fetch, calls } = fixtureFetch([]);
+    const http = new HttpTransport({ baseUrl: BASE, apiBasePath: "/api/v2/", readOnly: true, fetch, env: { AWX_AXI_READ_ONLY: "1" } });
+    await expect(send(http, method)).rejects.toMatchObject({ code: "READ_ONLY_VIOLATION" });
+    expect(calls).toHaveLength(0);
+  });
+});
+
 function transport(
   fixtures: readonly string[],
   options: { readOnly?: boolean; apiBasePath?: string } = {},

@@ -1823,13 +1823,13 @@ api: the raw AWX REST API, for endpoints no dedicated noun covers
 
 Subcommands:
   get     <path> [--query <k=v&k=v>]   read any endpoint
-  post    <path> [--body-file <path>]   preview or send a POST
-  put     <path> [--body-file <path>]   preview or send a PUT
-  patch   <path> [--body-file <path>]   preview or send a PATCH
-  delete  <path>                       preview or send a DELETE
+  post    <path> [--body-file <path>]   send a POST
+  put     <path> [--body-file <path>]   send a PUT
+  patch   <path> [--body-file <path>]   send a PATCH
+  delete  <path>                       send a DELETE
 
 Paths are relative to the API root (jobs/1839/, not /api/v2/jobs/1839/).
-Writes preview unless --confirm is passed.
+Writes are sent immediately with no preview, --confirm or write gate; only AWX_AXI_READ_ONLY=1 refuses them.
 bulk/job_launch/ is refused: bulk job launch is excluded from awx-axi.
 ```
 
@@ -1849,58 +1849,54 @@ Examples:
 ### api post
 
 ```text
-awx-axi api post <path> [--body-file <path>] [--confirm] [--dry-run]
+awx-axi api post <path> [--body-file <path>]
 
-Sends POST to the AWX API. Previews by default; --confirm sends it.
-Requires AWX_AXI_ALLOW_SECURITY_WRITES=1 and applicable configuration or delete gates.
+Sends POST to the AWX API immediately, as freely as `api get` reads.
+There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
 Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
-The method, timestamp and status go to the write journal; the payload does not.
 Request bodies must be in a private --body-file (0600).
 
 Examples:
-  awx-axi api post jobs/1839/cancel/ --confirm
+  awx-axi api post jobs/1839/cancel/
 ```
 
 ### api put
 
 ```text
-awx-axi api put <path> [--body-file <path>] [--confirm] [--dry-run]
+awx-axi api put <path> [--body-file <path>]
 
-Sends PUT to the AWX API. Previews by default; --confirm sends it.
-Requires AWX_AXI_ALLOW_SECURITY_WRITES=1 and applicable configuration or delete gates.
+Sends PUT to the AWX API immediately, as freely as `api get` reads.
+There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
 Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
-The method, timestamp and status go to the write journal; the payload does not.
 Request bodies must be in a private --body-file (0600).
 
 Examples:
-  awx-axi api put jobs/1839/cancel/ --confirm
+  awx-axi api put jobs/1839/cancel/
 ```
 
 ### api patch
 
 ```text
-awx-axi api patch <path> [--body-file <path>] [--confirm] [--dry-run]
+awx-axi api patch <path> [--body-file <path>]
 
-Sends PATCH to the AWX API. Previews by default; --confirm sends it.
-Requires AWX_AXI_ALLOW_SECURITY_WRITES=1 and applicable configuration or delete gates.
+Sends PATCH to the AWX API immediately, as freely as `api get` reads.
+There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
 Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
-The method, timestamp and status go to the write journal; the payload does not.
 Request bodies must be in a private --body-file (0600).
 
 Examples:
-  awx-axi api patch jobs/1839/cancel/ --confirm
+  awx-axi api patch jobs/1839/cancel/
 ```
 
 ### api delete
 
 ```text
-awx-axi api delete <path> [--confirm] [--dry-run]
+awx-axi api delete <path>
 
-Sends DELETE to the AWX API. Previews by default; --confirm sends it.
-Requires AWX_AXI_ALLOW_SECURITY_WRITES=1 and applicable configuration or delete gates.
+Sends DELETE to the AWX API immediately, as freely as `api get` reads.
+There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
 Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
-The method, timestamp and status go to the write journal; the payload does not.
 
 Examples:
-  awx-axi api delete labels/7/ --confirm
+  awx-axi api delete labels/7/
 ```

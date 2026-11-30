@@ -55,12 +55,13 @@ the boundary matters more than the heading's symmetry.
 - **A deliberately bounded configuration and mutation surface.**
   v1 ships the AWX 24.6.1 operations validated for templates, workflows, projects, inventories, hosts, groups, inventory sources, schedules, organizations, execution environments, notification templates, credentials, users, teams, and roles.
   This includes supported copies, workflow topology, bulk host operations, and resource associations.
-  The `api` domain is the raw escape hatch beyond that list: `api get` reads any endpoint, and `api post|put|patch|delete` preview by default, need `--confirm`, require the security gate and applicable operation gates, and are journaled like every other write.
+  The `api` domain is the raw escape hatch beyond that list: `api get` reads any endpoint, and `api post|put|patch|delete` send writes as freely as reads, with no preview, `--confirm`, environment gate or journal entry (§6.1).
   It does not imply CRUD for every AWX noun: notification, activity-stream, and system-job records are generated history, so notifications and activity-stream entries remain read-only and system jobs support only their genuine cancel lifecycle action.
   Built-in system-job-template definitions are also read-only; only their genuine launch action is exposed.
-- **Every mutation defaults to dry-run and requires explicit confirmation.**
+- **Every dedicated mutation defaults to dry-run and requires explicit confirmation.**
   Without `--confirm`, a mutation prints a redacted preview and sends nothing; `--dry-run` forces that behavior even when `--confirm` is present.
-  `AWX_AXI_READ_ONLY=1` refuses every mutation at the transport seam before anything is sent.
+  The raw `api` passthrough is the one deliberate exception (§6.1).
+  `AWX_AXI_READ_ONLY=1` refuses every mutation, including raw `api` writes, at the transport seam before anything is sent.
 - **Ordinary configuration, deletes, and security-sensitive writes have separate environment gates.**
   Configuration-tagged requests require `AWX_AXI_ALLOW_CONFIG_WRITES=1`, delete-tagged requests require `AWX_AXI_ALLOW_DELETES=1`, and security-tagged requests require `AWX_AXI_ALLOW_SECURITY_WRITES=1`.
   The security gate covers credentials, roles, tokens, identity membership, and other operations that carry or confer sensitive access; the delete gate covers resource deletion, including bulk host deletion.
@@ -357,9 +358,18 @@ Security-tagged operations include credential create, edit, and copy; secret-bea
 They require `AWX_AXI_ALLOW_SECURITY_WRITES=1` regardless of HTTP method.
 Both classes retain the mandatory default dry-run behavior and require `--confirm`; `AWX_AXI_READ_ONLY=1` overrides every gate.
 
+**The raw `api` passthrough - writes as free as reads. Ungated by decision.**
+
+`api post|put|patch|delete` carry the `passthrough` risk tag.
+They send immediately: no preview, no `--confirm`, no configuration, delete or security gate, and no write-journal entry.
+That is a deliberate maintainer decision of 2026-11-30: raw API passthrough writes are allowed as freely as reads, and only an explicitly set read-only switch may refuse them.
+Two targeted refusals stay because they are not write gates: `bulk/job_launch/` is refused (§2), and a launch body carrying `credential_passwords` still needs a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` (§6.3).
+`AWX_AXI_READ_ONLY=1` still refuses every passthrough write at the transport seam (§6.5); it applies only when set to a true value.
+Dedicated commands never use the `passthrough` tag, so every tier above keeps its preview, confirmation, gates and journal unchanged.
+
 ### 6.2 Every mutation defaults to dry-run unless confirmed
 
-Mutating commands default to a dry run unless `--confirm` is explicitly passed.
+Dedicated mutating commands default to a dry run unless `--confirm` is explicitly passed; the raw `api` passthrough does not (§6.1).
 The dry run prints exactly what would be sent, resolving names to ids, without issuing the mutation:
 
 ```
@@ -410,7 +420,7 @@ Minting a token is a POST and is also forbidden under that boundary; §5.1 descr
 
 `AWX_AXI_READ_ONLY=1` makes `HttpTransport` refuse every non-GET request before issuing it, raising `READ_ONLY_VIOLATION`.
 The live harness sets this variable unconditionally.
-The configuration, delete, and security gates also remain enforced at the transport seam.
+The configuration, delete, and security gates also remain enforced at the transport seam for every tag except the raw `api` passthrough's, which only the read-only flag refuses.
 Tests verify write refusal and that the live suite issues no non-GET requests.
 Credentials and controller-specific values must never appear in fixtures, logs, reports, or committed files.
 
@@ -1375,8 +1385,8 @@ Mutation safety is verified offline; no comparative performance or live mutation
     Silently picking one of two production templates is the exact failure AXI §6 exists to prevent.
 14. **`count_disabled` is never sent.**
     It would drop the total count that AXI §4's `count: N of M total` line depends on.
-15. **Deletes require confirmation and the delete gate.**
-    §2 and §6 describe the shipped mutation boundary.
+15. **Dedicated deletes require confirmation and the delete gate.**
+    The raw `api` passthrough is ungated by the 2026-11-30 decision. §2 and §6 describe the shipped mutation boundary.
 16. **Secrets cannot be flags, enforced by a registration-time guard.**
     A name-pattern check in `core/flags.ts` that fails its own unit test if someone adds `--token`. §5.3.
 17. **`job watch` has a hard default timeout of 600s and exits with the job's outcome.**

@@ -70,7 +70,7 @@ export interface TextResponse {
   readonly displayLimitBytes?: number;
 }
 
-export type RiskTier = "operational" | "config" | "delete" | "security";
+export type RiskTier = "operational" | "config" | "delete" | "security" | "passthrough";
 
 export interface AwxTransport {
   get(route: string, query?: Query, budget?: ReadBudget, allowText?: boolean): Promise<AwxResponse>;
@@ -304,22 +304,22 @@ export class HttpTransport implements AwxTransport {
    */
   async post(route: string, body?: unknown, tag?: RiskTier): Promise<AwxResponse> {
     assertWritable(this.#getEnv(), "POST", route, tag);
-    return this.#send("POST", route, {}, body);
+    return this.#send("POST", route, {}, body, false, undefined, tag !== "passthrough");
   }
 
   async put(route: string, body?: unknown, tag?: RiskTier): Promise<AwxResponse> {
     assertWritable(this.#getEnv(), "PUT", route, tag);
-    return this.#send("PUT", route, {}, body);
+    return this.#send("PUT", route, {}, body, false, undefined, tag !== "passthrough");
   }
 
   async patch(route: string, body?: unknown, tag?: RiskTier): Promise<AwxResponse> {
     assertWritable(this.#getEnv(), "PATCH", route, tag);
-    return this.#send("PATCH", route, {}, body);
+    return this.#send("PATCH", route, {}, body, false, undefined, tag !== "passthrough");
   }
 
   async delete(route: string, tag?: RiskTier): Promise<AwxResponse> {
     assertWritable(this.#getEnv(), "DELETE", route, tag);
-    return this.#send("DELETE", route, {}, undefined);
+    return this.#send("DELETE", route, {}, undefined, false, undefined, tag !== "passthrough");
   }
 
   async getPaged(
@@ -342,13 +342,14 @@ export class HttpTransport implements AwxTransport {
     body: unknown,
     allowText = false,
     budget?: ReadBudget,
+    journaled = true,
   ): Promise<AwxResponse> {
-    if (budget === undefined) return this.#sendResponse(method, route, query, body, allowText, this.#options.signal);
+    if (budget === undefined) return this.#sendResponse(method, route, query, body, allowText, this.#options.signal, journaled);
     const cancellation = new AbortController();
     const timer = setTimeout(() => cancellation.abort(), Math.max(0, budget.deadline - Date.now()));
     const signal = this.#options.signal === undefined ? cancellation.signal : AbortSignal.any([this.#options.signal, cancellation.signal]);
     try {
-      const response = await this.#sendResponse(method, route, query, body, allowText, signal);
+      const response = await this.#sendResponse(method, route, query, body, allowText, signal, journaled);
       if (Date.now() >= budget.deadline) throw new AxiError("inspection time budget exhausted", "TIME_BUDGET");
       return response;
     } catch (cause) {
@@ -365,7 +366,8 @@ export class HttpTransport implements AwxTransport {
     query: Query,
     body: unknown,
     allowText: boolean,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    journaled: boolean,
   ): Promise<AwxResponse> {
     this.#options.signal?.throwIfAborted();
     const url = new URL(route, this.#apiRoot);
@@ -386,7 +388,7 @@ export class HttpTransport implements AwxTransport {
       headers["Content-Type"] = "application/json";
     }
 
-    const journal = method !== "GET" && this.#options.env !== undefined
+    const journal = journaled && method !== "GET" && this.#options.env !== undefined
       ? { files: new PrivateFiles(), path: writeLogPath(this.#options.env) } : undefined;
     if (journal) journal.files.withLock(journal.path, () => {
       journal.files.write(journal.path, journal.files.read(journal.path, true) ?? "");

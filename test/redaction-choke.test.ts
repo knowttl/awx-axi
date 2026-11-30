@@ -45,14 +45,12 @@ describe("secret redaction choke point", () => {
     ["extra_vars", "vault_password: s3cr3t-yaml-var\nenv: prod", "s3cr3t-yaml-var"],
     ["credential_passwords", { ssh_password: "s3cr3t-launch-pw" }, "s3cr3t-launch-pw"],
     ["inputs", { client_secret: "s3cr3t-client-id" }, "s3cr3t-client-id"],
-  ])("masks %s in dry-run previews, controller echoes and error details", async (field, value, secret) => {
+  ])("masks %s in raw api write controller echoes and error details", async (field, value, secret) => {
     await withPrivateFile(JSON.stringify({ [field]: value }), async (file) => {
       const args = ["api", "post", "credentials/", "--body-file", file];
-      const preview = await runCli(args);
-      const echoed = await runCli([...args, "--confirm"], { env: WRITES_ON, script: [{ status: 201, body: { echoed: secret } }] });
-      const rejected = await runCli([...args, "--confirm"], { env: WRITES_ON, script: [{ status: 400, body: { detail: secret } }] });
-      for (const run of [preview, echoed, rejected]) expect(run.stdout).not.toContain(secret);
-      expect(preview.stdout).toContain("would_send: POST credentials/");
+      const echoed = await runCli(args, { script: [{ status: 201, body: { echoed: secret } }] });
+      const rejected = await runCli(args, { script: [{ status: 400, body: { detail: secret } }] });
+      for (const run of [echoed, rejected]) expect(run.stdout).not.toContain(secret);
       expect(echoed.exitCode).toBe(0);
       expect(echoed.stdout).toContain("echoed: ***");
       expect(rejected.exitCode).toBe(2);

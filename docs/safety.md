@@ -2,10 +2,11 @@
 
 ## Write gates
 
-Domain mutations default to previews.
+Dedicated domain mutations default to previews.
 Use `--confirm` to execute; `--dry-run` forces a preview even with `--confirm`.
 Previews may perform reads to resolve names and validate input.
-`AWX_AXI_READ_ONLY=1` blocks every controller write, including login/logout, before a mutation reaches the wire.
+`AWX_AXI_READ_ONLY=1` blocks every controller write, including raw `api` writes and login/logout, before a mutation reaches the wire.
+It refuses writes only when set to a true value; unset or false leaves writes open.
 All gates default to false and accept `1`, `true`, `0` or `false`, case-insensitively.
 
 | Capability | Required live opt-in |
@@ -19,12 +20,13 @@ All gates default to false and accept `1`, `true`, `0` or `false`, case-insensit
 | Create/edit notification templates with secret input | `--confirm` and `AWX_AXI_ALLOW_SECURITY_WRITES=1`; without secret input, the config gate applies |
 | Inventory source credential add/remove | `--confirm` and `AWX_AXI_ALLOW_SECURITY_WRITES=1` |
 | Template launch or job launch supplying credential passwords | `--confirm`, `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` and `--credential-passwords-file <path>` |
-| Raw `api` writes | `--confirm` and `AWX_AXI_ALLOW_SECURITY_WRITES=1`, plus applicable configuration, deletion and launch credential-password gates; passwords require a private body file |
+| Raw `api` writes | None: sent immediately with no preview, `--confirm`, configuration, deletion or security gate, and no journal entry; launch credential passwords still need `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` and a private body file, and `bulk/job_launch/` stays refused |
 | `auth login` | Immediate token creation; username/password environment credentials; no preview or confirmation switch |
 | `auth logout` | Immediate upstream token revocation and local removal; both `AWX_AXI_ALLOW_DELETES=1` and `AWX_AXI_ALLOW_SECURITY_WRITES=1`; no preview or confirmation switch |
 
 The configuration, deletion and security gates select write families rather than forming a cumulative hierarchy.
-Raw API writes and logout are exceptions that can require multiple gates.
+Logout is the exception that requires two gates.
+Raw `api` writes are the deliberate opposite exception: by owner decision of 2026-11-30 they are as free as reads, so only `AWX_AXI_READ_ONLY=1` and controller RBAC restrict them.
 Consult [command help](commands.md) for each operation's inputs and preview.
 There is no separate CLI resource allowlist; use controller RBAC to restrict targets.
 
@@ -55,5 +57,5 @@ CLI-owned protocol values and output markers are preserved.
 Controller requests send authentication plus requested query parameters or mutation payloads to the selected origin.
 Discovery makes unauthenticated metadata reads.
 Installation, skill installation and update commands contact their package or source services.
-Controller mutation responses record method, timestamp and status in the local write journal.
+Controller mutation responses from dedicated commands record method, timestamp and status in the local write journal; raw `api` writes are not journaled.
 The journal contains no request payload or credential.

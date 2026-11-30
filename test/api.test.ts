@@ -6,8 +6,6 @@ import { describe, expect, it } from "vitest";
 
 import { runCli } from "./support/run.js";
 
-const WRITES_ON = { AWX_AXI_ALLOW_SECURITY_WRITES: "1", AWX_AXI_ALLOW_DELETES: "1", AWX_AXI_ALLOW_CONFIG_WRITES: "1" };
-
 async function withBody(body: string, run: (file: string) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "awx-axi-api-"));
   try {
@@ -66,60 +64,65 @@ describe("api domain", () => {
   });
 
   it.each(["post", "put", "patch", "delete"])("%s rejects a dot path", async (verb) => {
-    const run = await runCli(["api", verb, ".", "--confirm"], { env: WRITES_ON });
+    const run = await runCli(["api", verb, "."]);
     expect(run.exitCode).toBe(2);
     expect(run.transport.requests).toEqual([]);
   });
 
-  it.each(["post", "put", "patch", "delete"])("%s previews without --confirm and sends nothing", async (verb) => {
-    const run = await runCli(["api", verb, "labels/7/"], { env: WRITES_ON });
+  it.each([
+    ["post", "POST", "labels/"],
+    ["put", "PUT", "labels/7/"],
+    ["patch", "PATCH", "labels/7/"],
+    ["delete", "DELETE", "labels/7/"],
+    ["post", "POST", "bulk/host_delete/"],
+    ["post", "POST", "credentials/"],
+    ["patch", "PATCH", "job_templates/credentials/"],
+    ["post", "POST", "job_templates/launch/"],
+    ["post", "POST", "users/3/roles/"],
+  ])("%s sends %s %s immediately with no write gate, preview or confirmation", async (verb, method, path) => {
+    const run = await runCli(["api", verb, path], { env: {}, script: [{ status: 204 }] });
 
     expect(run.exitCode).toBe(0);
-    expect(run.transport.requests).toEqual([]);
-    expect(run.stdout).toContain("dry_run:");
-    expect(run.stdout).toContain(`would_send: ${verb.toUpperCase()} labels/7/`);
-    expect(run.stdout).toContain("--confirm");
+    expect(run.transport.requests).toMatchObject([{ method, route: path }]);
+    expect(run.stdout).toContain("status: 204");
+    expect(run.stdout).not.toContain("dry_run");
   });
 
-  it("preview redacts secrets in the body", async () => {
-    await withBody('{"name":"x","inputs":{"password":"hunter2hunter2"}}', async (file) => {
-      const run = await runCli(["api", "post", "credentials/", "--body-file", file], { env: WRITES_ON });
-      expect(run.stdout).toContain("name: x");
-      expect(run.stdout).not.toContain("hunter2hunter2");
-    });
+  it.each(["post", "put", "patch", "delete"])("%s is refused when AWX_AXI_READ_ONLY is explicitly set", async (verb) => {
+    for (const value of ["1", "true"]) {
+      const run = await runCli(["api", verb, "labels/7/"], { env: { AWX_AXI_READ_ONLY: value } });
+      expect(run.exitCode).toBe(1);
+      expect(run.stdout).toContain("READ_ONLY_VIOLATION");
+      expect(run.transport.requests).toEqual([]);
+    }
+  });
+
+  it("sends a write when AWX_AXI_READ_ONLY is explicitly false", async () => {
+    const run = await runCli(["api", "delete", "labels/7/"], { env: { AWX_AXI_READ_ONLY: "0" }, script: [{ status: 204 }] });
+    expect(run.exitCode).toBe(0);
+    expect(run.transport.requests).toMatchObject([{ method: "DELETE", route: "labels/7/" }]);
+  });
+
+  it.each(["--confirm", "--dry-run"])("rejects the retired %s flag before any request", async (flag) => {
+    const run = await runCli(["api", "post", "jobs/1/cancel/", flag]);
+
+    expect(run.exitCode).toBe(2);
+    expect(run.transport.requests).toEqual([]);
   });
 
   it.each([
     ["post", "POST"],
     ["put", "PUT"],
     ["patch", "PATCH"],
-    ["delete", "DELETE"],
-  ])("%s --confirm sends %s when gates are enabled", async (verb, method) => {
-    const run = await runCli(["api", verb, "labels/7/", "--confirm"], {
-      env: WRITES_ON,
-      script: [{ status: 204 }],
-    });
-
-    expect(run.exitCode).toBe(0);
-    expect(run.transport.requests).toMatchObject([{ method, route: "labels/7/" }]);
-    expect(run.stdout).toContain("status: 204");
-  });
-
-  it("--dry-run overrides --confirm", async () => {
-    const run = await runCli(["api", "post", "jobs/1/cancel/", "--confirm", "--dry-run"], { env: WRITES_ON });
-
-    expect(run.transport.requests).toEqual([]);
-    expect(run.stdout).toContain("dry_run:");
-  });
-
-  it("post sends the parsed body", async () => {
+  ])("%s sends the parsed body as %s", async (verb, method) => {
     await withBody('{"name":"prod","organization":1}', async (file) => {
-      const run = await runCli(["api", "post", "labels/", "--body-file", file, "--confirm"], {
-        env: WRITES_ON,
-        script: [{ status: 201, body: { id: 9, name: "prod" } }],
+      const run = await runCli(["api", verb, "labels/9/", "--body-file", file], {
+        script: [{ status: 200, body: { id: 9, name: "prod" } }],
       });
-      expect(run.transport.requests[0]?.body).toEqual({ name: "prod", organization: 1 });
-      expect(run.stdout).toContain("status: 201");
+      expect(run.transport.requests).toEqual([
+        { method, route: "labels/9/", query: {}, body: { name: "prod", organization: 1 }, tag: "passthrough" },
+      ]);
+      expect(run.stdout).toContain("status: 200");
     });
   });
 
@@ -129,14 +132,13 @@ describe("api domain", () => {
       const file = join(dir, "body.json");
       writeFileSync(file, '{"name":"from-file"}');
       chmodSync(file, 0o600);
-      const ok = await runCli(["api", "post", "labels/", "--body-file", file, "--confirm"], {
-        env: WRITES_ON,
+      const ok = await runCli(["api", "post", "labels/", "--body-file", file], {
         script: [{ status: 201, body: {} }],
       });
       expect(ok.transport.requests[0]?.body).toEqual({ name: "from-file" });
 
       chmodSync(file, 0o644);
-      const insecure = await runCli(["api", "post", "labels/", "--body-file", file, "--confirm"], { env: WRITES_ON });
+      const insecure = await runCli(["api", "post", "labels/", "--body-file", file]);
       expect(insecure.exitCode).toBe(1);
       expect(insecure.stdout).toContain("CONFIG_INSECURE");
       expect(insecure.transport.requests).toEqual([]);
@@ -146,7 +148,7 @@ describe("api domain", () => {
   });
 
   it.each(["post", "put", "patch"])("%s rejects inline bodies", async (verb) => {
-    const run = await runCli(["api", verb, "labels/", "--body", "{}", "--confirm"], { env: WRITES_ON });
+    const run = await runCli(["api", verb, "labels/", "--body", "{}"]);
     expect(run.exitCode).toBe(2);
     expect(run.transport.requests).toEqual([]);
   });
@@ -157,60 +159,31 @@ describe("api domain", () => {
     expect(run.exitCode).toBe(2);
   });
 
-  it.each([
-    [{ AWX_AXI_ALLOW_CONFIG_WRITES: "1" }, "SECURITY_WRITES_DISABLED"],
-    [{ AWX_AXI_ALLOW_SECURITY_WRITES: "1", AWX_AXI_READ_ONLY: "1" }, "READ_ONLY_VIOLATION"],
-  ])("refuses a confirmed write under env %j with %s", async (env, code) => {
-    const run = await runCli(["api", "post", "labels/", "--confirm"], { env });
-
-    expect(run.stdout).toContain(code);
-    expect(run.transport.requests).toEqual([]);
-  });
-
-  it("delete additionally needs the delete gate", async () => {
-    const run = await runCli(["api", "delete", "labels/7/", "--confirm"], {
-      env: { AWX_AXI_ALLOW_SECURITY_WRITES: "1" },
-    });
-
-    expect(run.stdout).toContain("DELETE_WRITES_DISABLED");
-    expect(run.transport.requests).toEqual([]);
-  });
-
-  it.each([
-    ["post", "bulk/host_delete/", "DELETE_WRITES_DISABLED"],
-    ["post", "labels/", "CONFIG_WRITES_DISABLED"],
-    ["patch", "labels/7/", "CONFIG_WRITES_DISABLED"],
-    ["post", "credentials/", "SECURITY_WRITES_DISABLED"],
-  ])("gates %s %s", async (verb, path, code) => {
-    const run = await runCli(["api", verb, path, "--confirm"], { env: {} });
-    expect(run.stdout).toContain(code);
-    expect(run.transport.requests).toEqual([]);
-  });
-
   it("requires a private file and password gate for launch passwords", async () => {
     await withBody('{"credential_passwords":{"ssh_password":"sensitive-value"}}', async (file) => {
-      const run = await runCli(["api", "post", "job_templates/1/launch/", "--body-file", file, "--confirm"], { env: WRITES_ON });
-      expect(run.stdout).toContain("LAUNCH_INPUT_REQUIRED");
-      expect(run.transport.requests).toEqual([]);
+      const args = ["api", "post", "job_templates/1/launch/", "--body-file", file];
+      const refused = await runCli(args);
+      expect(refused.stdout).toContain("LAUNCH_INPUT_REQUIRED");
+      expect(refused.transport.requests).toEqual([]);
+
+      const allowed = await runCli(args, { env: { AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "1" }, script: [{ status: 201, body: { id: 1844, echoed: "sensitive-value" } }] });
+      expect(allowed.exitCode).toBe(0);
+      expect(allowed.transport.requests).toMatchObject([
+        { method: "POST", route: "job_templates/1/launch/", body: { credential_passwords: { ssh_password: "sensitive-value" } } },
+      ]);
+      expect(allowed.stdout).not.toContain("sensitive-value");
     });
   });
 
-  it("masks custom credential inputs in previews and controller responses", async () => {
+  it("masks custom credential inputs in controller responses", async () => {
     await withBody('{"inputs":{"custom_field":"sensitive-value"}}', async (file) => {
-      const args = ["api", "post", "credentials/", "--body-file", file];
-      const preview = await runCli(args);
-      const live = await runCli([...args, "--confirm"], { env: WRITES_ON, script: [{ status: 400, body: { detail: "sensitive-value" } }] });
-      expect(preview.stdout).not.toContain("sensitive-value");
-      expect(live.stdout).not.toContain("sensitive-value");
+      const run = await runCli(["api", "post", "credentials/", "--body-file", file], { script: [{ status: 400, body: { detail: "sensitive-value" } }] });
+      expect(run.stdout).not.toContain("sensitive-value");
     });
   });
 
-  it.each([
-    ["bulk/job_launch/", []],
-    ["bulk/job_launch/", ["--confirm"]],
-    ["Bulk/Job_Launch", ["--confirm"]],
-  ])("refuses %s with %j because bulk job launch is excluded", async (path, extra) => {
-    const run = await runCli(["api", "post", path, ...extra], { env: WRITES_ON });
+  it.each(["bulk/job_launch/", "Bulk/Job_Launch"])("refuses %s because bulk job launch is excluded", async (path) => {
+    const run = await runCli(["api", "post", path]);
     expect(run.exitCode).toBe(2);
     expect(run.stdout).toContain("bulk job launch is excluded");
     expect(run.transport.requests).toEqual([]);
@@ -219,34 +192,28 @@ describe("api domain", () => {
   it.each([
     ["JSON", '{"extra_vars":"{\\"password\\":\\"hunter2\\"}"}'],
     ["YAML", '{"extra_vars":"password: hunter2\\nenv: prod"}'],
-  ])("masks serialized %s extra_vars secrets in previews and controller responses", async (_format, body) => {
+  ])("masks serialized %s extra_vars secrets in controller responses", async (_format, body) => {
     await withBody(body, async (file) => {
-      const args = ["api", "post", "job_templates/7/launch/", "--body-file", file];
-      const preview = await runCli(args);
-      const live = await runCli([...args, "--confirm"], { env: WRITES_ON, script: [{ status: 400, body: { detail: "hunter2" } }] });
-      expect(preview.stdout).not.toContain("hunter2");
-      expect(live.stdout).not.toContain("hunter2");
+      const run = await runCli(["api", "post", "job_templates/7/launch/", "--body-file", file], { script: [{ status: 400, body: { detail: "hunter2" } }] });
+      expect(run.stdout).not.toContain("hunter2");
     });
   });
 
-  it("keeps non-secret serialized extra_vars visible in previews", async () => {
+  it("keeps non-secret serialized extra_vars visible in controller responses", async () => {
     await withBody('{"extra_vars":"{\\"env\\":\\"prod\\"}"}', async (file) => {
-      const run = await runCli(["api", "post", "job_templates/7/launch/", "--body-file", file]);
+      const run = await runCli(["api", "post", "job_templates/7/launch/", "--body-file", file], { script: [{ status: 201, body: { extra_vars: '{"env":"prod"}' } }] });
       expect(run.stdout).toContain("prod");
     });
   });
 
-  it.each(["post", "put", "patch"])("masks malformed serialized extra_vars in %s previews and responses", async (verb) => {
+  it.each(["post", "put", "patch"])("masks malformed serialized extra_vars in %s responses", async (verb) => {
     const extraVars = "password: hunter2\ninvalid: [";
     await withBody(JSON.stringify({ extra_vars: extraVars }), async (file) => {
       const args = ["api", verb, "job_templates/7/", "--body-file", file];
-      const preview = await runCli(args);
-      const success = await runCli([...args, "--confirm"], { env: WRITES_ON, script: [{ status: 200, body: { echoed: extraVars } }] });
-      const failure = await runCli([...args, "--confirm"], { env: WRITES_ON, script: [{ status: 400, body: { detail: `Invalid variables: ${extraVars}` } }] });
-      expect(preview.exitCode).toBe(0);
+      const success = await runCli(args, { script: [{ status: 200, body: { echoed: extraVars } }] });
+      const failure = await runCli(args, { script: [{ status: 400, body: { detail: `Invalid variables: ${extraVars}` } }] });
       expect(success.exitCode).toBe(0);
       expect(failure.exitCode).toBe(2);
-      expect(preview.stdout).not.toContain("hunter2");
       expect(success.stdout).not.toContain("hunter2");
       expect(failure.stdout).not.toContain("hunter2");
     });
@@ -257,7 +224,7 @@ describe("api domain", () => {
     const read = await runCli(["api", "get", "workflow_job_template_nodes/1/credentials/"], {
       script: [{ status: 200, body: { count: 1, results: [credential] } }],
     });
-    const write = await runCli(["api", "post", "credentials/", "--confirm"], { env: WRITES_ON, script: [{ status: 201, body: credential }] });
+    const write = await runCli(["api", "post", "credentials/"], { script: [{ status: 201, body: credential }] });
     for (const run of [read, write]) {
       expect(run.stdout).not.toContain("ssh-key-material");
       expect(run.stdout).not.toContain("svc-account");
@@ -271,32 +238,6 @@ describe("api domain", () => {
     expect(run.stdout).toContain("host");
   });
 
-  it.each(["post", "put", "patch"])("%s gates named resources that resemble actions", async (verb) => {
-    const run = await runCli(["api", verb, "job_templates/launch/", "--confirm"], { env: { AWX_AXI_ALLOW_SECURITY_WRITES: "1" } });
-    expect(run.stdout).toContain("CONFIG_WRITES_DISABLED");
-    expect(run.transport.requests).toEqual([]);
-  });
-
-  it("gates a named resource that resembles a security collection", async () => {
-    const run = await runCli(["api", "patch", "job_templates/credentials/", "--confirm"], { env: { AWX_AXI_ALLOW_SECURITY_WRITES: "1" } });
-    expect(run.stdout).toContain("CONFIG_WRITES_DISABLED");
-    expect(run.transport.requests).toEqual([]);
-  });
-
-  it.each(["post", "put", "patch", "delete"])("%s refuses writes without the security gate", async (verb) => {
-    const run = await runCli(["api", verb, "labels/7/", "--confirm"], { env: { AWX_AXI_ALLOW_CONFIG_WRITES: "1", AWX_AXI_ALLOW_DELETES: "1" } });
-    expect(run.stdout).toContain("SECURITY_WRITES_DISABLED");
-    expect(run.transport.requests).toEqual([]);
-  });
-
-  it("allows an operational action on a named resource", async () => {
-    const run = await runCli(["api", "post", "job_templates/example/launch/", "--confirm"], {
-      env: { AWX_AXI_ALLOW_SECURITY_WRITES: "1" }, script: [{ status: 202 }],
-    });
-    expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain("status: 202");
-  });
-
   it.each([
     ['{"inputs":{"custom_field":"abc123"}}', "abc123"],
     ['{"credential_passwords":{"ssh":"xyz456"}}', "xyz456"],
@@ -305,13 +246,11 @@ describe("api domain", () => {
     ['{"password":"abc123"}', "abc123"],
     ['{"nested":{"access_token":"tiny"}}', "tiny"],
     ['{"api_key":"key123"}', "key123"],
-  ])("masks sensitive body values in previews and responses: %s", async (body, secret) => {
+  ])("masks sensitive body values in responses: %s", async (body, secret) => {
     await withBody(body, async (file) => {
       const args = ["api", "post", "credentials/", "--body-file", file];
-      const preview = await runCli(args);
-      const success = await runCli([...args, "--confirm"], { env: WRITES_ON, script: [{ status: 201, body: { echoed: secret } }] });
-      const failure = await runCli([...args, "--confirm"], { env: WRITES_ON, script: [{ status: 400, body: { detail: secret } }] });
-      expect(preview.stdout).not.toContain(secret);
+      const success = await runCli(args, { script: [{ status: 201, body: { echoed: secret } }] });
+      const failure = await runCli(args, { script: [{ status: 400, body: { detail: secret } }] });
       expect(success.stdout).not.toContain(secret);
       expect(failure.stdout).not.toContain(secret);
       expect(success.exitCode).toBe(0);
@@ -319,15 +258,12 @@ describe("api domain", () => {
     });
   });
 
-  it("masks a private notification body in previews and errors", async () => {
+  it("masks a private notification body in errors", async () => {
     const dir = mkdtempSync(join(tmpdir(), "awx-axi-api-"));
     try {
       const file = join(dir, "body.json");
       writeFileSync(file, '{"notification_configuration":{"headers":{"Authorization":"abc123"}}}', { mode: 0o600 });
-      const args = ["api", "post", "notification_templates/", "--body-file", file];
-      const preview = await runCli(args);
-      const failure = await runCli([...args, "--confirm"], { env: WRITES_ON, script: [{ status: 400, body: { detail: "abc123" } }] });
-      expect(preview.stdout).not.toContain("abc123");
+      const failure = await runCli(["api", "post", "notification_templates/", "--body-file", file], { script: [{ status: 400, body: { detail: "abc123" } }] });
       expect(failure.stdout).not.toContain("abc123");
       expect(failure.exitCode).toBe(2);
     } finally {
@@ -346,7 +282,7 @@ describe("api domain", () => {
   });
 
   it("redacts stored authorization headers from write responses", async () => {
-    const run = await runCli(["api", "post", "credentials/", "--confirm"], { env: WRITES_ON, script: [{ status: 201, body: { headers: { Authorization: "stored-header" } } }] });
+    const run = await runCli(["api", "post", "credentials/"], { script: [{ status: 201, body: { headers: { Authorization: "stored-header" } } }] });
     expect(run.exitCode).toBe(0);
     expect(run.stdout).not.toContain("stored-header");
     expect(run.stdout).toContain("***");
@@ -354,9 +290,9 @@ describe("api domain", () => {
 
   it("preserves error details and response keys containing short secrets", async () => {
     await withBody('{"password":"e"}', async (file) => {
-      const args = ["api", "post", "credentials/", "--body-file", file, "--confirm"];
-      const failure = await runCli(args, { env: WRITES_ON, script: [{ status: 403, body: { detail: "Account disabled" } }] });
-      const success = await runCli(args, { env: WRITES_ON, script: [{ status: 201, body: { detail: "enabled", exact: "e" } }] });
+      const args = ["api", "post", "credentials/", "--body-file", file];
+      const failure = await runCli(args, { script: [{ status: 403, body: { detail: "Account disabled" } }] });
+      const success = await runCli(args, { script: [{ status: 201, body: { detail: "enabled", exact: "e" } }] });
       expect(failure.stdout).toContain("Account disabled");
       expect(success.stdout).toContain("detail: enabled");
       expect(success.stdout).toContain("exact: ***");
@@ -370,8 +306,7 @@ describe("api domain", () => {
   });
 
   it("write maps a non-2xx response to its error code", async () => {
-    const run = await runCli(["api", "post", "labels/", "--confirm"], {
-      env: WRITES_ON,
+    const run = await runCli(["api", "post", "labels/"], {
       script: [{ status: 403, body: { detail: "You do not have permission." } }],
     });
 
