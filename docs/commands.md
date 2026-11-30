@@ -1832,7 +1832,7 @@ Paths are relative to the API root (jobs/1839/, not /api/v2/jobs/1839/).
 Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
 AWX_AXI_READ_ONLY=1 refuses writes.
 Raw writes refuse bulk/job_launch/.
-Credential passwords for launch, relaunch or ad hoc creation require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
+Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 ```
 
 ### api get
@@ -1858,7 +1858,7 @@ Writes send immediately without a preview, --confirm, configuration, deletion or
 AWX_AXI_READ_ONLY=1 refuses writes.
 Raw writes refuse bulk/job_launch/.
 Request bodies must be in a private --body-file (0600).
-Credential passwords for launch, relaunch or ad hoc creation require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
+Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
   awx-axi api post jobs/1839/cancel/
@@ -1874,7 +1874,7 @@ Writes send immediately without a preview, --confirm, configuration, deletion or
 AWX_AXI_READ_ONLY=1 refuses writes.
 Raw writes refuse bulk/job_launch/.
 Request bodies must be in a private --body-file (0600).
-Credential passwords for launch, relaunch or ad hoc creation require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
+Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
   awx-axi api put job_templates/7/ --body-file template.json
@@ -1890,7 +1890,7 @@ Writes send immediately without a preview, --confirm, configuration, deletion or
 AWX_AXI_READ_ONLY=1 refuses writes.
 Raw writes refuse bulk/job_launch/.
 Request bodies must be in a private --body-file (0600).
-Credential passwords for launch, relaunch or ad hoc creation require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
+Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
   awx-axi api patch job_templates/7/ --body-file changes.json

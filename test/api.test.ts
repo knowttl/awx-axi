@@ -181,6 +181,7 @@ describe("api domain", () => {
     ["jobs/1843/relaunch/", { become_password: "sensitive-value" }],
     ["jobs/1843/relaunch/", { vault_password: "sensitive-value" }],
     ["jobs/1843/relaunch/", { "vault_password.prod": "sensitive-value" }],
+    ["controller/v2/jobs/1843/relaunch/", { ssh_password: "sensitive-value" }],
   ] as const)("requires a private file and password gate for %s with %j", async (path, body) => {
     await withBody(JSON.stringify(body), async (file) => {
       const args = ["api", "post", path, "--body-file", file];
@@ -201,6 +202,41 @@ describe("api domain", () => {
       expect(allowed.stdout).not.toContain("sensitive-value");
     });
   });
+
+  it.each(["ad_hoc_commands/401/relaunch/", "controller/v2/ad_hoc_commands/401/relaunch/"])(
+    "requires password opt-in for POST to %s", async (path) => {
+      const body = { ssh_password: "sensitive-value" };
+      await withBody(JSON.stringify(body), async (file) => {
+        const args = ["api", "post", path, "--body-file", file];
+        const refused = await runCli(args);
+        expect(refused.exitCode).toBe(2);
+        expect(refused.stdout).toContain("LAUNCH_INPUT_REQUIRED");
+        expect(refused.transport.requests).toEqual([]);
+
+        const allowed = await runCli(args, {
+          env: { AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "1" },
+          script: [{ status: 201, body: { id: 402, ad_hoc_command: 402, inventory: 5, credential: 12, module_name: "ping" } }],
+        });
+        expect(allowed.exitCode).toBe(0);
+        expect(allowed.transport.requests).toMatchObject([{ method: "POST", route: path, body }]);
+        expect(allowed.stdout).toContain("id: 402");
+      });
+    },
+  );
+
+  it.each(["workflow_jobs/42/relaunch/", "controller/v2/workflow_jobs/42/relaunch/"])(
+    "forwards POST to %s without password opt-in", async (path) => {
+      const body = { credential_passwords: { ssh_password: "sensitive-value" } };
+      await withBody(JSON.stringify(body), async (file) => {
+        const run = await runCli(["api", "post", path, "--body-file", file], {
+          script: [{ status: 201, body: { id: 43, type: "workflow_job", status: "pending" } }],
+        });
+        expect(run.exitCode).toBe(0);
+        expect(run.transport.requests).toMatchObject([{ method: "POST", route: path, body }]);
+        expect(run.stdout).toContain("id: 43");
+      });
+    },
+  );
 
   it.each([
     ["ad_hoc_commands/", { inventory: 5, credential: 12, ssh_password: "ad-hoc-secret" }],
@@ -417,20 +453,23 @@ describe("api domain", () => {
   });
 
   it("redacts stored authorization headers from write responses", async () => {
+    const changes = { name: "renamed-webhook" };
     const body = {
-      name: "webhook", organization: 1, notification_type: "webhook",
+      id: 1, ...changes, organization: 1, notification_type: "webhook",
       notification_configuration: {
         url: "https://example.test", http_method: "POST", disable_ssl_verification: false,
         headers: { Authorization: "stored-header" },
       },
     };
-    await withBody(JSON.stringify(body), async (file) => {
-      const run = await runCli(["api", "post", "notification_templates/", "--body-file", file], {
-        script: [{ status: 201, body: { id: 1, ...body } }],
+    await withBody(JSON.stringify(changes), async (file) => {
+      const run = await runCli(["api", "patch", "notification_templates/1/", "--body-file", file], {
+        script: [{ status: 200, body }],
       });
       expect(run.exitCode).toBe(0);
+      expect(run.transport.requests).toMatchObject([{ method: "PATCH", route: "notification_templates/1/", body: changes }]);
+      expect(run.stdout).toContain("name: renamed-webhook");
       expect(run.stdout).not.toContain("stored-header");
-      expect(run.stdout).toContain("***");
+      expect(run.stdout).toContain("notification_configuration: ***");
     });
   });
 

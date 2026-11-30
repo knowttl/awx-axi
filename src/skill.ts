@@ -122,8 +122,7 @@ Use \`api get <path>\` only for endpoints no dedicated noun covers; paths are re
 \`api post|put|patch|delete <path>\` send immediately without a preview, \`--confirm\`, configuration, deletion or security gates, or a journal entry.
 \`AWX_AXI_READ_ONLY=1\` refuses these writes.
 Raw writes refuse \`bulk/job_launch/\`.
-Credential passwords for launch, relaunch and ad hoc command creation require a private \`--body-file\` and \`AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1\`.
-Prefer a dedicated command when one exists, because it previews and gates the write.
+Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private \`--body-file\` and \`AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1\`.
 Put request bodies in a 0600 file passed with \`--body-file\`.
 
 ## Output and errors

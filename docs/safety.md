@@ -20,7 +20,7 @@ All gates default to false and accept `1`, `true`, `0` or `false`, case-insensit
 | Create/edit notification templates with secret input | `--confirm` and `AWX_AXI_ALLOW_SECURITY_WRITES=1`; without secret input, the config gate applies |
 | Inventory source credential add/remove | `--confirm` and `AWX_AXI_ALLOW_SECURITY_WRITES=1` |
 | Template launch or job launch supplying credential passwords | `--confirm`, `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` and `--credential-passwords-file <path>` |
-| Raw `api` writes | Sent immediately with no preview, `--confirm`, configuration, deletion or security gate, or journal entry. Credential passwords for launch, relaunch and ad hoc command creation require `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` and a private body file. Raw writes refuse `bulk/job_launch/`. |
+| Raw `api` writes | Sent immediately with no preview, `--confirm`, configuration, deletion or security gate, or journal entry. Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` and a private body file. Raw writes refuse `bulk/job_launch/`. |
 | `auth login` | Immediate token creation; username/password environment credentials; no preview or confirmation switch |
 | `auth logout` | Immediate upstream token revocation and local removal; both `AWX_AXI_ALLOW_DELETES=1` and `AWX_AXI_ALLOW_SECURITY_WRITES=1`; no preview or confirmation switch |
 

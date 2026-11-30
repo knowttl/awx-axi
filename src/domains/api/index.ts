@@ -27,13 +27,14 @@ const LAUNCH_PASSWORD_FIELDS = new Set([
   "credential_passwords", "ssh_password", "ssh_key_unlock", "become_password", "vault_password",
 ]);
 const AD_HOC_COLLECTION_PATH = /^(?:(?:[^/]+\/)*v[0-9]+\/)?(?:(?:inventories|groups|hosts)\/(?:[0-9]+|[^/]*\+\+[^/]*)\/)?ad_hoc_commands$/;
+const PASSWORD_RELAUNCH_PATH = /^(?:(?:[^/]+\/)*v[0-9]+\/)?(?:jobs|ad_hoc_commands)\/[0-9]+\/relaunch$/;
 const WRITE_POLICY_HELP = [
   "Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.",
   "AWX_AXI_READ_ONLY=1 refuses writes.",
   "Raw writes refuse bulk/job_launch/.",
 ];
 const PASSWORD_POLICY_HELP =
-  "Credential passwords for launch, relaunch or ad hoc creation require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.";
+  "Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.";
 
 const RESPONSE_SCHEMA = {
   label: "api_response",
@@ -149,8 +150,8 @@ function writePlan(method: HttpMutationMethod) {
         "Launch jobs one at a time with `awx-axi template launch` or `awx-axi workflow launch`",
       ]);
     }
-    const startsRun = /(?:^|\/)(?:re)?launch$/.test(normalized) ||
-      (method === "POST" && AD_HOC_COLLECTION_PATH.test(normalized));
+    const startsRun = /(?:^|\/)launch$/.test(normalized) ||
+      (method === "POST" && (PASSWORD_RELAUNCH_PATH.test(normalized) || AD_HOC_COLLECTION_PATH.test(normalized)));
     if (body !== undefined && startsRun &&
       Object.keys(body).some((key) => LAUNCH_PASSWORD_FIELDS.has(key) || key.startsWith("vault_password."))) {
       if (!booleanEnv(input.context.env, "AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS")) {

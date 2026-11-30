@@ -74,7 +74,7 @@ Dedicated domain mutations preview by default and require `--confirm`.
 Dedicated configuration, deletion and security writes also require their matching `AWX_AXI_ALLOW_*` gate.
 `api post|put|patch|delete` sends immediately without a preview, `--confirm`, configuration, deletion or security gates, or a journal entry.
 Raw writes refuse `bulk/job_launch/` and are blocked by `AWX_AXI_READ_ONLY=1`.
-Credential passwords for launch, relaunch and ad hoc command creation require a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
+Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
 `auth login` mints a token and `auth logout` revokes one immediately, without a preview; neither is an investigation read.
 `setup`, `profile`, `config` and `update` are outside this controller-read list; some change local state.
 Never pass credentials as arguments; read-only mode blocks controller mutations, including token operations.

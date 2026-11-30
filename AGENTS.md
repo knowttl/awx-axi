@@ -43,7 +43,7 @@ Exempt: validation-boundary tests, contract tests against an agreed schema or re
 - `AwxTransport` guards every write with `assertWritable` and honors `AWX_AXI_READ_ONLY=1`.
   Dedicated mutations preview by default and use `--confirm` and their applicable configuration, deletion or security gate.
   The `passthrough` tier belongs exclusively to raw `api` writes and skips preview, `--confirm`, those three gates and the journal.
-  The raw API domain refuses `bulk/job_launch/` and requires a private body file plus `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` for credential passwords on launch, relaunch and ad hoc creation.
+  The raw API domain refuses `bulk/job_launch/` and requires a private body file plus `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` for credential passwords on launch, ad hoc command creation, and relaunch of jobs or ad hoc commands.
 - The historical read-coverage sequence is retired; ad hoc command diagnostic depth and fine-grained role inspection remain roadmap priorities.
 - Keep this AGENTS file high-level, and continue to point to authoritative files or sources rather than rewriting endpoint schemas.
 

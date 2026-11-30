@@ -86,7 +86,7 @@ Dedicated domain operations are read-only by default: mutations produce previews
 Configuration, delete and security writes additionally require their respective `AWX_AXI_ALLOW_*` gates.
 `api post|put|patch|delete` send immediately without a preview, `--confirm`, configuration, deletion or security gates, or a journal entry.
 Raw writes refuse `bulk/job_launch/`.
-Credential passwords for launch, relaunch and ad hoc command creation require a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
+Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
 `AWX_AXI_READ_ONLY=1` blocks every controller write, including raw `api` writes, login and logout; writes are allowed only while it is unset or false.
 `auth login` and `auth logout` act immediately and have no preview or confirmation switch.
 Credentials use environment references, private files or protected local state; never put secrets in command arguments or agent chat.
