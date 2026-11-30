@@ -363,7 +363,8 @@ Both classes retain the mandatory default dry-run behavior and require `--confir
 `api post|put|patch|delete` carry the `passthrough` risk tag.
 They send immediately: no preview, no `--confirm`, no configuration, delete or security gate, and no write-journal entry.
 That is a deliberate maintainer decision of 2026-11-30: raw API passthrough writes are allowed as freely as reads, and only an explicitly set read-only switch may refuse them.
-Two targeted refusals stay because they are not write gates: `bulk/job_launch/` is refused (§2), and a launch body carrying `credential_passwords` still needs a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` (§6.3).
+Raw writes still refuse `bulk/job_launch/` (§2).
+Launch, relaunch and ad hoc command creation requests that carry `credential_passwords` or a top-level launch password field require a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` (§6.3).
 `AWX_AXI_READ_ONLY=1` still refuses every passthrough write at the transport seam (§6.5); it applies only when set to a true value.
 Dedicated commands never use the `passthrough` tag, so every tier above keeps its preview, confirmation, gates and journal unchanged.
 

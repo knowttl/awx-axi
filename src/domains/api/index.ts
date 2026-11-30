@@ -69,22 +69,21 @@ function readBody(flags: SubcommandInput["flags"]): Record<string, unknown> | un
   return undefined;
 }
 
-function protectBody(value: unknown, secrets: string[]): unknown {
-  if (Array.isArray(value)) return value.map((entry) => protectBody(entry, secrets));
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
+function collectBodySecrets(value: unknown, secrets: string[]): void {
+  if (Array.isArray(value)) {
+    for (const entry of value) collectBodySecrets(entry, secrets);
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  for (const [key, entry] of Object.entries(value)) {
     if (key === "extra_vars" && typeof entry === "string") {
-      const before = secrets.length;
       try {
-        protectBody(parseYaml(entry), secrets);
+        collectBodySecrets(parseYaml(entry), secrets);
       } catch {
         secrets.push(entry);
         registerSecretValues(entry);
-        return [key, REDACTION];
       }
-      return [key, secrets.length > before ? REDACTION : entry];
-    }
-    if (isSensitiveKey(key) || /^(?:inputs|notification_configuration)$/i.test(key)) {
+    } else if (isSensitiveKey(key) || /^inputs$/i.test(key)) {
       const collect = (item: unknown): void => {
         if (typeof item === "string" && item.length > 0) secrets.push(item);
         else if (typeof item === "number" || typeof item === "boolean") secrets.push(String(item));
@@ -92,10 +91,10 @@ function protectBody(value: unknown, secrets: string[]): unknown {
       };
       collect(entry);
       registerSecretValues(entry);
-      return [key, REDACTION];
+    } else {
+      collectBodySecrets(entry, secrets);
     }
-    return [key, protectBody(entry, secrets)];
-  }));
+  }
 }
 
 function scrubResponse(value: unknown, secrets: readonly string[]): unknown {
@@ -136,21 +135,24 @@ function writePlan(method: HttpMutationMethod) {
         "Launch jobs one at a time with `awx-axi template launch` or `awx-axi workflow launch`",
       ]);
     }
-    if (body !== undefined && /(?:^|\/)(?:re)?launch$/.test(normalized) &&
+    const startsRun = /(?:^|\/)(?:re)?launch$/.test(normalized) ||
+      (method === "POST" && /(?:^|\/)ad_hoc_commands$/.test(normalized));
+    if (body !== undefined && startsRun &&
       Object.keys(body).some((key) => LAUNCH_PASSWORD_FIELDS.has(key) || key.startsWith("vault_password."))) {
       if (!booleanEnv(input.context.env, "AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS")) {
         throw new AxiError("credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1", "LAUNCH_INPUT_REQUIRED");
       }
     }
     const secrets: string[] = [];
-    protectBody(body, secrets);
+    collectBodySecrets(body, secrets);
     const response = yield* write(path, body, { method, tag: "passthrough" });
     return responseOutput(method, path, response, secrets);
   };
 }
 
-function writeSubcommand(method: HttpMutationMethod, hasBody: boolean): SubcommandSpec {
+function writeSubcommand(method: HttpMutationMethod, example: string): SubcommandSpec {
   const name = method.toLowerCase();
+  const hasBody = method !== "DELETE";
   const bodyFlags = hasBody
     ? [
         { name: "body-file", description: "path to a 0600 JSON file holding the request body", takesValue: true },
@@ -163,11 +165,13 @@ function writeSubcommand(method: HttpMutationMethod, hasBody: boolean): Subcomma
       "",
       `Sends ${method} to the AWX API immediately, as freely as \`api get\` reads.`,
       "There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.",
-      "Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.",
-      ...(hasBody ? ["Request bodies must be in a private --body-file (0600)."] : []),
+      ...(hasBody ? [
+        "Request bodies must be in a private --body-file (0600).",
+        "Credential passwords for launch, relaunch or ad hoc creation require AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.",
+      ] : []),
       "",
       "Examples:",
-      method === "DELETE" ? "  awx-axi api delete labels/7/" : `  awx-axi api ${name} jobs/1839/cancel/`,
+      `  awx-axi api ${name} ${example}`,
     ].join("\n"),
     flags: bodyFlags,
     positionals: { names: ["<path>"], required: 1 },
@@ -212,9 +216,9 @@ export const apiDomain: Domain = defineDomain({
       suggestions: [],
       plan: getPlan,
     },
-    writeSubcommand("POST", true),
-    writeSubcommand("PUT", true),
-    writeSubcommand("PATCH", true),
-    writeSubcommand("DELETE", false),
+    writeSubcommand("POST", "jobs/1839/cancel/"),
+    writeSubcommand("PUT", "job_templates/7/ --body-file template.json"),
+    writeSubcommand("PATCH", "job_templates/7/ --body-file changes.json"),
+    writeSubcommand("DELETE", "hosts/7/"),
   ],
 });

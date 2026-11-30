@@ -80,6 +80,9 @@ describe("api domain", () => {
     }],
     ["post", "POST", "job_templates/7/credentials/", { id: 3 }, { status: 204 }],
     ["post", "POST", "job_templates/7/launch/", undefined, { status: 201, body: { id: 1844, job: 1844, ignored_fields: {} } }],
+    ["post", "POST", "ad_hoc_commands/", { inventory: 5, credential: 13, module_name: "ping" }, {
+      status: 201, body: { id: 401, inventory: 5, credential: 13, module_name: "ping" },
+    }],
     ["post", "POST", "users/3/roles/", { id: 5 }, { status: 204 }],
   ] as const)("%s sends %s %s immediately with no write gate, preview or confirmation", async (verb, method, path, body, response) => {
     const args = ["api", verb, path];
@@ -95,19 +98,21 @@ describe("api domain", () => {
     else await withBody(JSON.stringify(body), (file) => check([...args, "--body-file", file]));
   });
 
-  it.each(["post", "put", "patch", "delete"])("%s is refused when AWX_AXI_READ_ONLY is explicitly set", async (verb) => {
-    for (const value of ["1", "true"]) {
-      const run = await runCli(["api", verb, "labels/7/"], { env: { AWX_AXI_READ_ONLY: value } });
-      expect(run.exitCode).toBe(1);
-      expect(run.stdout).toContain("READ_ONLY_VIOLATION");
-      expect(run.transport.requests).toEqual([]);
-    }
-  });
+  it.each([["post", "hosts/"], ["put", "hosts/7/"], ["patch", "hosts/7/"], ["delete", "hosts/7/"]])(
+    "%s is refused when AWX_AXI_READ_ONLY is explicitly set", async (verb, path) => {
+      for (const value of ["1", "true"]) {
+        const run = await runCli(["api", verb, path], { env: { AWX_AXI_READ_ONLY: value } });
+        expect(run.exitCode).toBe(1);
+        expect(run.stdout).toContain("READ_ONLY_VIOLATION");
+        expect(run.transport.requests).toEqual([]);
+      }
+    },
+  );
 
   it("sends a write when AWX_AXI_READ_ONLY is explicitly false", async () => {
-    const run = await runCli(["api", "delete", "labels/7/"], { env: { AWX_AXI_READ_ONLY: "0" }, script: [{ status: 204 }] });
+    const run = await runCli(["api", "delete", "hosts/7/"], { env: { AWX_AXI_READ_ONLY: "0" }, script: [{ status: 204 }] });
     expect(run.exitCode).toBe(0);
-    expect(run.transport.requests).toMatchObject([{ method: "DELETE", route: "labels/7/" }]);
+    expect(run.transport.requests).toMatchObject([{ method: "DELETE", route: "hosts/7/" }]);
   });
 
   it.each(["--confirm", "--dry-run"])("rejects the retired %s flag before any request", async (flag) => {
@@ -121,12 +126,12 @@ describe("api domain", () => {
     const dir = mkdtempSync(join(tmpdir(), "awx-axi-api-"));
     try {
       const file = join(dir, "body.json");
-      writeFileSync(file, '{"name":"from-file"}');
+      writeFileSync(file, '{"name":"from-file","organization":1}');
       chmodSync(file, 0o600);
       const ok = await runCli(["api", "post", "labels/", "--body-file", file], {
-        script: [{ status: 201, body: {} }],
+        script: [{ status: 201, body: { id: 7, name: "from-file", organization: 1 } }],
       });
-      expect(ok.transport.requests[0]?.body).toEqual({ name: "from-file" });
+      expect(ok.transport.requests[0]?.body).toEqual({ name: "from-file", organization: 1 });
 
       chmodSync(file, 0o644);
       const insecure = await runCli(["api", "post", "labels/", "--body-file", file]);
@@ -145,7 +150,7 @@ describe("api domain", () => {
   });
 
   it("delete takes no body", async () => {
-    const run = await runCli(["api", "delete", "labels/7/", "--body", "{}"]);
+    const run = await runCli(["api", "delete", "hosts/7/", "--body", "{}"]);
 
     expect(run.exitCode).toBe(2);
   });
@@ -176,6 +181,32 @@ describe("api domain", () => {
       ]);
       expect(allowed.stdout).toContain("description: ***");
       expect(allowed.stdout).not.toContain("sensitive-value");
+    });
+  });
+
+  it.each([
+    ["ad_hoc_commands/", { inventory: 5, credential: 12, ssh_password: "ad-hoc-secret" }],
+    ["inventories/5/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
+    ["groups/6/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
+    ["hosts/7/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
+    ["ad_hoc_commands/", { inventory: 5, credential: 13, credential_passwords: { ssh_password: "ad-hoc-secret" } }],
+  ] as const)("requires password opt-in for POST to %s", async (path, inputs) => {
+    const body = { ...inputs, module_name: "ping" };
+    await withBody(JSON.stringify(body), async (file) => {
+      const args = ["api", "post", path, "--body-file", file];
+      const refused = await runCli(args);
+      expect(refused.exitCode).toBe(2);
+      expect(refused.stdout).toContain("LAUNCH_INPUT_REQUIRED");
+      expect(refused.transport.requests).toEqual([]);
+
+      const allowed = await runCli(args, {
+        env: { AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "1" },
+        script: [{ status: 201, body: { id: 401, inventory: 5, credential: body.credential, module_name: "ping" } }],
+      });
+      expect(allowed.exitCode).toBe(0);
+      expect(allowed.transport.requests).toMatchObject([{ method: "POST", route: path, body }]);
+      expect(allowed.stdout).toContain("id: 401");
+      expect(allowed.stdout).not.toContain("ad-hoc-secret");
     });
   });
 
@@ -217,17 +248,28 @@ describe("api domain", () => {
     });
   });
 
-  it.each(["post", "put", "patch"])("masks malformed serialized extra_vars in %s responses", async (verb) => {
-    const extraVars = "password: hunter2\ninvalid: [";
+  it.each([
+    ["post", "POST", "job_templates/"],
+    ["put", "PUT", "job_templates/7/"],
+    ["patch", "PATCH", "job_templates/7/"],
+  ])("masks malformed serialized extra_vars in %s validation errors", async (verb, method, path) => {
+    const extraVars = "{password: hunter2";
     await withBody(JSON.stringify({ extra_vars: extraVars }), async (file) => {
-      const args = ["api", verb, "job_templates/7/", "--body-file", file];
-      const success = await runCli(args, { script: [{ status: 200, body: { echoed: extraVars } }] });
-      const failure = await runCli(args, { script: [{ status: 400, body: { detail: `Invalid variables: ${extraVars}` } }] });
-      expect(success.exitCode).toBe(0);
+      const failure = await runCli(["api", verb, path, "--body-file", file], {
+        script: [{
+          status: 400,
+          body: {
+            extra_vars: [
+              "Cannot parse as JSON (error: Expecting property name enclosed in double quotes) or YAML " +
+                `(error: while parsing a flow mapping\n    ${extraVars}\nexpected '}' but got end of stream).`,
+            ],
+          },
+        }],
+      });
       expect(failure.exitCode).toBe(2);
-      expect(success.stdout).toContain("echoed: ***");
-      expect(failure.stdout).toContain("Invalid variables: ***");
-      expect(success.stdout).not.toContain("hunter2");
+      expect(failure.transport.requests).toMatchObject([{ method, route: path, body: { extra_vars: extraVars } }]);
+      expect(failure.stdout).toContain("extra_vars: Cannot parse as JSON");
+      expect(failure.stdout).toContain("***");
       expect(failure.stdout).not.toContain("hunter2");
     });
   });

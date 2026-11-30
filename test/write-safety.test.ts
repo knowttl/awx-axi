@@ -277,12 +277,16 @@ describe("api passthrough is open while dedicated commands keep their gates", ()
   });
 
   it.each([
-    [["api", "patch", "schedules/30/"], "PATCH", "schedules/30/"],
-    [["api", "delete", "credentials/5/"], "DELETE", "credentials/5/"],
-  ])("sends passthrough %j with no gate set", async (argv, method, route) => {
-    const run = await runCli(argv, { env: {}, script: [{ status: 204 }] });
+    [["api", "patch", "schedules/30/"], "PATCH", "schedules/30/", {
+      status: 200,
+      body: { id: 30, type: "schedule", name: "nightly", enabled: true, rrule: "DTSTART:20260701T010000Z RRULE:FREQ=DAILY;INTERVAL=1" },
+    }],
+    [["api", "delete", "credentials/5/"], "DELETE", "credentials/5/", { status: 204 }],
+  ] as const)("sends passthrough %j with no gate set", async (argv, method, route, response) => {
+    const run = await runCli([...argv], { env: {}, script: [response] });
 
     expect(run.exitCode).toBe(0);
     expect(run.transport.requests).toMatchObject([{ method, route }]);
+    expect(run.stdout).toContain(`status: ${response.status}`);
   });
 });

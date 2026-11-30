@@ -1853,8 +1853,8 @@ awx-axi api post <path> [--body-file <path>]
 
 Sends POST to the AWX API immediately, as freely as `api get` reads.
 There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
-Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 Request bodies must be in a private --body-file (0600).
+Credential passwords for launch, relaunch or ad hoc creation require AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
   awx-axi api post jobs/1839/cancel/
@@ -1867,11 +1867,11 @@ awx-axi api put <path> [--body-file <path>]
 
 Sends PUT to the AWX API immediately, as freely as `api get` reads.
 There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
-Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 Request bodies must be in a private --body-file (0600).
+Credential passwords for launch, relaunch or ad hoc creation require AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
-  awx-axi api put jobs/1839/cancel/
+  awx-axi api put job_templates/7/ --body-file template.json
 ```
 
 ### api patch
@@ -1881,11 +1881,11 @@ awx-axi api patch <path> [--body-file <path>]
 
 Sends PATCH to the AWX API immediately, as freely as `api get` reads.
 There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
-Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 Request bodies must be in a private --body-file (0600).
+Credential passwords for launch, relaunch or ad hoc creation require AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
-  awx-axi api patch jobs/1839/cancel/
+  awx-axi api patch job_templates/7/ --body-file changes.json
 ```
 
 ### api delete
@@ -1895,8 +1895,7 @@ awx-axi api delete <path>
 
 Sends DELETE to the AWX API immediately, as freely as `api get` reads.
 There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
-Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
-  awx-axi api delete labels/7/
+  awx-axi api delete hosts/7/
 ```
