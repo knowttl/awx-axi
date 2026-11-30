@@ -54,6 +54,9 @@ describe("api domain", () => {
     ["jobs/../../admin/"],
     ["./jobs/"],
     ["jobs/%2e%2e/admin/"],
+    ["inventories/1//ad_hoc_commands/"],
+    ["jobs/%2F1839/"],
+    ["%2Fjobs/"],
     ["jobs/?page=2"],
     ["https://evil.example/"],
   ])("rejects the unsafe path %s before any request", async (path) => {
@@ -66,6 +69,21 @@ describe("api domain", () => {
   it.each(["post", "put", "patch", "delete"])("%s rejects a dot path", async (verb) => {
     const run = await runCli(["api", verb, "."]);
     expect(run.exitCode).toBe(2);
+    expect(run.transport.requests).toEqual([]);
+  });
+
+  it.each([
+    ["post", "inventories/1//ad_hoc_commands/"],
+    ["post", "job_templates/7//launch/"],
+    ["post", "jobs/1839/%2Frelaunch/"],
+    ["post", "bulk//job_launch/"],
+    ["put", "hosts//7/"],
+    ["patch", "hosts/7//"],
+    ["delete", "hosts%2F%2F7/"],
+  ])("%s rejects empty segments in %s before any request", async (verb, path) => {
+    const run = await runCli(["api", verb, path]);
+    expect(run.exitCode).toBe(2);
+    expect(run.stdout).toContain("path contains an empty segment");
     expect(run.transport.requests).toEqual([]);
   });
 

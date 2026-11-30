@@ -53,7 +53,13 @@ function parsePath(raw: string, command: string): string {
       "Pass query parameters with --query and never use dot segments or encoded dots",
     ]);
   }
-  try { decodeURIComponent(raw); } catch { throw validationError("path contains invalid encoding"); }
+  let decoded: string;
+  try { decoded = decodeURIComponent(raw); } catch { throw validationError("path contains invalid encoding"); }
+  if (decoded.startsWith("/") || decoded.includes("//")) {
+    throw validationError(`\`api ${command}\` path contains an empty segment`, [
+      "Use a single slash between path segments and omit the leading slash",
+    ]);
+  }
   return raw;
 }
 
@@ -137,7 +143,7 @@ function writePlan(method: HttpMutationMethod) {
   return function* (input: SubcommandInput): Plan<DomainResult> {
     const path = parsePath(input.args[0] as string, method.toLowerCase());
     const body = readBody(input.flags);
-    const normalized = decodeURIComponent(path).toLowerCase().replace(/\/+$/, "");
+    const normalized = decodeURIComponent(path).toLowerCase().replace(/\/$/, "");
     if (/(?:^|\/)bulk\/job_launch$/.test(normalized)) {
       throw validationError("`api` refuses bulk/job_launch/: bulk job launch is excluded from awx-axi (design.md section 2)", [
         "Launch jobs one at a time with `awx-axi template launch` or `awx-axi workflow launch`",
