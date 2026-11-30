@@ -26,7 +26,7 @@ All gates default to false and accept `1`, `true`, `0` or `false`, case-insensit
 
 The configuration, deletion and security gates select write families rather than forming a cumulative hierarchy.
 Logout is the exception that requires two gates.
-Raw `api` writes are the deliberate opposite exception: by owner decision of 2026-11-30 they are as free as reads, so only `AWX_AXI_READ_ONLY=1` and controller RBAC restrict them.
+`AWX_AXI_READ_ONLY=1` refuses raw `api` writes, and the controller still applies role-based access control.
 Consult [command help](commands.md) for each operation's inputs and preview.
 There is no separate CLI resource allowlist; use controller RBAC to restrict targets.
 

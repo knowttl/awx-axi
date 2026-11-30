@@ -189,18 +189,25 @@ describe("api domain", () => {
     ["inventories/5/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
     ["groups/6/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
     ["hosts/7/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
-    ["ad_hoc_commands/", { inventory: 5, credential: 13, credential_passwords: { ssh_password: "ad-hoc-secret" } }],
+    ["controller/v2/ad_hoc_commands/", { inventory: 5, credential: 12, ssh_password: "ad-hoc-secret" }],
+    ["controller/v2/inventories/5/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
+    ["controller/v2/groups/6/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
+    ["controller/v2/hosts/7/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
+    ["inventories/prod++Default/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
+    ["groups/west++prod++Default/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
+    ["hosts/web++prod++Default/ad_hoc_commands/", { credential: 12, ssh_password: "ad-hoc-secret" }],
   ] as const)("requires password opt-in for POST to %s", async (path, inputs) => {
     const body = { ...inputs, module_name: "ping" };
     await withBody(JSON.stringify(body), async (file) => {
       const args = ["api", "post", path, "--body-file", file];
-      const refused = await runCli(args);
+      const mount = path.startsWith("controller/") ? { AWX_AXI_API_BASE_PATH: "/api/" } : {};
+      const refused = await runCli(args, { env: mount });
       expect(refused.exitCode).toBe(2);
       expect(refused.stdout).toContain("LAUNCH_INPUT_REQUIRED");
       expect(refused.transport.requests).toEqual([]);
 
       const allowed = await runCli(args, {
-        env: { AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "1" },
+        env: { ...mount, AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "1" },
         script: [{ status: 201, body: { id: 401, inventory: 5, credential: body.credential, module_name: "ping" } }],
       });
       expect(allowed.exitCode).toBe(0);
@@ -210,11 +217,51 @@ describe("api domain", () => {
     });
   });
 
+  it("forwards nested ad hoc passwords with opt-in and surfaces AWX's missing password error", async () => {
+    const body = {
+      inventory: 5, credential: 12, module_name: "ping",
+      credential_passwords: { ssh_password: "ad-hoc-secret" },
+    };
+    await withBody(JSON.stringify(body), async (file) => {
+      const args = ["api", "post", "ad_hoc_commands/", "--body-file", file];
+      const refused = await runCli(args);
+      expect(refused.exitCode).toBe(2);
+      expect(refused.stdout).toContain("LAUNCH_INPUT_REQUIRED");
+      expect(refused.transport.requests).toEqual([]);
+
+      const allowed = await runCli(args, {
+        env: { AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "1" },
+        script: [{ status: 400, body: { passwords_needed_to_start: ["ssh_password"] } }],
+      });
+      expect(allowed.transport.requests).toMatchObject([{ method: "POST", route: "ad_hoc_commands/", body }]);
+      expect(allowed.exitCode).toBe(2);
+      expect(allowed.stdout).toContain("passwords_needed_to_start: ***");
+      expect(allowed.stdout).not.toContain("ad-hoc-secret");
+    });
+  });
+
+  it.each(["organizations/5/ad_hoc_commands/", "groups/west/ad_hoc_commands/"])(
+    "leaves unsupported ad hoc collection path %s to the controller", async (path) => {
+      const body = { credential: 12, module_name: "ping", ssh_password: "ad-hoc-secret" };
+      await withBody(JSON.stringify(body), async (file) => {
+        const run = await runCli(["api", "post", path, "--body-file", file], {
+          script: [{ status: 404, body: { detail: "Not found." } }],
+        });
+        expect(run.transport.requests).toMatchObject([{ method: "POST", route: path, body }]);
+        expect(run.exitCode).toBe(1);
+        expect(run.stdout).toContain("NOT_FOUND");
+      });
+    },
+  );
+
   it("masks custom credential inputs in controller responses", async () => {
-    await withBody('{"inputs":{"custom_field":"sensitive-value"}}', async (file) => {
-      const run = await runCli(["api", "post", "credentials/", "--body-file", file], { script: [{ status: 400, body: { detail: "sensitive-value" } }] });
-      expect(run.exitCode).toBe(2);
-      expect(run.stdout).toContain("credentials/: ***");
+    const body = { name: "custom", organization: 1, credential_type: 42, inputs: { custom_field: "sensitive-value" } };
+    await withBody(JSON.stringify(body), async (file) => {
+      const run = await runCli(["api", "post", "credentials/", "--body-file", file], {
+        script: [{ status: 201, body: { id: 7, ...body } }],
+      });
+      expect(run.exitCode).toBe(0);
+      expect(run.stdout).toContain("inputs: ***");
       expect(run.stdout).not.toContain("sensitive-value");
     });
   });
@@ -275,17 +322,20 @@ describe("api domain", () => {
   });
 
   it("masks credential inputs with unrecognized field names in GET collections and write responses", async () => {
-    const credential = { id: 1, credential_type: 1, inputs: { ssh_key_data: "ssh-key-material", username: "svc-account" } };
+    const body = { name: "machine", organization: 1, credential_type: 1, inputs: { username: "svc-account" } };
+    const credential = { id: 1, ...body };
     const read = await runCli(["api", "get", "workflow_job_template_nodes/1/credentials/"], {
       script: [{ status: 200, body: { count: 1, results: [credential] } }],
     });
-    const write = await runCli(["api", "post", "credentials/"], { script: [{ status: 201, body: credential }] });
-    for (const run of [read, write]) {
-      expect(run.exitCode).toBe(0);
-      expect(run.stdout).toContain("***");
-      expect(run.stdout).not.toContain("ssh-key-material");
-      expect(run.stdout).not.toContain("svc-account");
-    }
+    await withBody(JSON.stringify(body), async (file) => {
+      const write = await runCli(["api", "post", "credentials/", "--body-file", file], { script: [{ status: 201, body: credential }] });
+      expect(write.exitCode).toBe(0);
+      expect(write.stdout).toContain("inputs: ***");
+      expect(write.stdout).not.toContain("svc-account");
+    });
+    expect(read.exitCode).toBe(0);
+    expect(read.stdout).toContain("***");
+    expect(read.stdout).not.toContain("svc-account");
   });
 
   it("keeps inputs visible on resources that are not credentials", async () => {
@@ -303,17 +353,26 @@ describe("api domain", () => {
     ['{"password":"abc123"}', "abc123"],
     ['{"nested":{"access_token":"tiny"}}', "tiny"],
     ['{"api_key":"key123"}', "key123"],
-  ])("masks sensitive body values in responses: %s", async (body, secret) => {
-    await withBody(body, async (file) => {
+  ])("masks sensitive body values in responses: %s", async (fields, secret) => {
+    const body = { name: "test", organization: 1, credential_type: 42, description: secret, ...JSON.parse(fields) };
+    await withBody(JSON.stringify(body), async (file) => {
       const args = ["api", "post", "credentials/", "--body-file", file];
-      const success = await runCli(args, { script: [{ status: 201, body: { echoed: secret } }] });
-      const failure = await runCli(args, { script: [{ status: 400, body: { detail: secret } }] });
+      const success = await runCli(args, {
+        script: [{ status: 201, body: { id: 1, name: body.name, credential_type: 42, description: secret } }],
+      });
       expect(success.stdout).not.toContain(secret);
-      expect(failure.stdout).not.toContain(secret);
       expect(success.exitCode).toBe(0);
+      expect(success.stdout).toContain("description: ***");
+    });
+    await withBody(JSON.stringify({ ...JSON.parse(fields), inventory: 5, credential: 13, module_name: secret }), async (file) => {
+      const failure = await runCli(["api", "post", "ad_hoc_commands/", "--body-file", file], {
+        env: { AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "1" },
+        script: [{ status: 400, body: { module_name: [`"${secret}" is not a valid choice.`] } }],
+      });
+      expect(failure.stdout).not.toContain(secret);
       expect(failure.exitCode).toBe(2);
-      expect(success.stdout).toContain("echoed: ***");
-      expect(failure.stdout).toContain("credentials/: ***");
+      expect(failure.stdout).toContain("is not a valid choice.");
+      expect(failure.stdout).toContain("***");
     });
   });
 
@@ -342,20 +401,34 @@ describe("api domain", () => {
   });
 
   it("redacts stored authorization headers from write responses", async () => {
-    const run = await runCli(["api", "post", "credentials/"], { script: [{ status: 201, body: { headers: { Authorization: "stored-header" } } }] });
-    expect(run.exitCode).toBe(0);
-    expect(run.stdout).not.toContain("stored-header");
-    expect(run.stdout).toContain("***");
+    const body = {
+      name: "webhook", organization: 1, notification_type: "webhook",
+      notification_configuration: {
+        url: "https://example.test", http_method: "POST", disable_ssl_verification: false,
+        headers: { Authorization: "stored-header" },
+      },
+    };
+    await withBody(JSON.stringify(body), async (file) => {
+      const run = await runCli(["api", "post", "notification_templates/", "--body-file", file], {
+        script: [{ status: 201, body: { id: 1, ...body } }],
+      });
+      expect(run.exitCode).toBe(0);
+      expect(run.stdout).not.toContain("stored-header");
+      expect(run.stdout).toContain("***");
+    });
   });
 
   it("preserves error details and response keys containing short secrets", async () => {
-    await withBody('{"password":"e"}', async (file) => {
+    const body = { name: "enabled", description: "e", credential_type: 1, organization: 1, inputs: { password: "e" } };
+    await withBody(JSON.stringify(body), async (file) => {
       const args = ["api", "post", "credentials/", "--body-file", file];
-      const failure = await runCli(args, { script: [{ status: 403, body: { detail: "Account disabled" } }] });
-      const success = await runCli(args, { script: [{ status: 201, body: { detail: "enabled", exact: "e" } }] });
-      expect(failure.stdout).toContain("Account disabled");
-      expect(success.stdout).toContain("detail: enabled");
-      expect(success.stdout).toContain("exact: ***");
+      const failure = await runCli(args, { script: [{ status: 403, body: { detail: "You do not have permission to perform this action." } }] });
+      const success = await runCli(args, { script: [{ status: 201, body: { id: 1, ...body, inputs: { password: "$encrypted$" } } }] });
+      expect(failure.exitCode).toBe(1);
+      expect(failure.stdout).toContain("You do not have permission to perform this action.");
+      expect(success.exitCode).toBe(0);
+      expect(success.stdout).toContain("name: enabled");
+      expect(success.stdout).toContain("description: ***");
     });
   });
 

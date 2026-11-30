@@ -1829,8 +1829,10 @@ Subcommands:
   delete  <path>                       send a DELETE
 
 Paths are relative to the API root (jobs/1839/, not /api/v2/jobs/1839/).
-Writes are sent immediately with no preview, --confirm or write gate; only AWX_AXI_READ_ONLY=1 refuses them.
-bulk/job_launch/ is refused: bulk job launch is excluded from awx-axi.
+Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
+AWX_AXI_READ_ONLY=1 refuses writes.
+Raw writes refuse bulk/job_launch/.
+Credential passwords for launch, relaunch or ad hoc creation require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 ```
 
 ### api get
@@ -1851,10 +1853,12 @@ Examples:
 ```text
 awx-axi api post <path> [--body-file <path>]
 
-Sends POST to the AWX API immediately, as freely as `api get` reads.
-There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
+Sends POST to the AWX API.
+Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
+AWX_AXI_READ_ONLY=1 refuses writes.
+Raw writes refuse bulk/job_launch/.
 Request bodies must be in a private --body-file (0600).
-Credential passwords for launch, relaunch or ad hoc creation require AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
+Credential passwords for launch, relaunch or ad hoc creation require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
   awx-axi api post jobs/1839/cancel/
@@ -1865,10 +1869,12 @@ Examples:
 ```text
 awx-axi api put <path> [--body-file <path>]
 
-Sends PUT to the AWX API immediately, as freely as `api get` reads.
-There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
+Sends PUT to the AWX API.
+Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
+AWX_AXI_READ_ONLY=1 refuses writes.
+Raw writes refuse bulk/job_launch/.
 Request bodies must be in a private --body-file (0600).
-Credential passwords for launch, relaunch or ad hoc creation require AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
+Credential passwords for launch, relaunch or ad hoc creation require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
   awx-axi api put job_templates/7/ --body-file template.json
@@ -1879,10 +1885,12 @@ Examples:
 ```text
 awx-axi api patch <path> [--body-file <path>]
 
-Sends PATCH to the AWX API immediately, as freely as `api get` reads.
-There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
+Sends PATCH to the AWX API.
+Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
+AWX_AXI_READ_ONLY=1 refuses writes.
+Raw writes refuse bulk/job_launch/.
 Request bodies must be in a private --body-file (0600).
-Credential passwords for launch, relaunch or ad hoc creation require AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
+Credential passwords for launch, relaunch or ad hoc creation require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
   awx-axi api patch job_templates/7/ --body-file changes.json
@@ -1893,8 +1901,10 @@ Examples:
 ```text
 awx-axi api delete <path>
 
-Sends DELETE to the AWX API immediately, as freely as `api get` reads.
-There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.
+Sends DELETE to the AWX API.
+Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
+AWX_AXI_READ_ONLY=1 refuses writes.
+Raw writes refuse bulk/job_launch/.
 
 Examples:
   awx-axi api delete hosts/7/

@@ -55,7 +55,7 @@ the boundary matters more than the heading's symmetry.
 - **A deliberately bounded configuration and mutation surface.**
   v1 ships the AWX 24.6.1 operations validated for templates, workflows, projects, inventories, hosts, groups, inventory sources, schedules, organizations, execution environments, notification templates, credentials, users, teams, and roles.
   This includes supported copies, workflow topology, bulk host operations, and resource associations.
-  The `api` domain is the raw escape hatch beyond that list: `api get` reads any endpoint, and `api post|put|patch|delete` send writes as freely as reads, with no preview, `--confirm`, environment gate or journal entry (§6.1).
+  The `api` domain exposes raw reads and writes beyond that list, subject to the passthrough policy in §6.1.
   It does not imply CRUD for every AWX noun: notification, activity-stream, and system-job records are generated history, so notifications and activity-stream entries remain read-only and system jobs support only their genuine cancel lifecycle action.
   Built-in system-job-template definitions are also read-only; only their genuine launch action is exposed.
 - **Every dedicated mutation defaults to dry-run and requires explicit confirmation.**
@@ -358,11 +358,10 @@ Security-tagged operations include credential create, edit, and copy; secret-bea
 They require `AWX_AXI_ALLOW_SECURITY_WRITES=1` regardless of HTTP method.
 Both classes retain the mandatory default dry-run behavior and require `--confirm`; `AWX_AXI_READ_ONLY=1` overrides every gate.
 
-**The raw `api` passthrough - writes as free as reads. Ungated by decision.**
+**The raw `api` passthrough**
 
 `api post|put|patch|delete` carry the `passthrough` risk tag.
-They send immediately: no preview, no `--confirm`, no configuration, delete or security gate, and no write-journal entry.
-That is a deliberate maintainer decision of 2026-11-30: raw API passthrough writes are allowed as freely as reads, and only an explicitly set read-only switch may refuse them.
+The maintainer decision of 2026-11-30 allows them to send immediately without a preview, `--confirm`, configuration, deletion or security gates, or a journal entry.
 Raw writes still refuse `bulk/job_launch/` (§2).
 Launch, relaunch and ad hoc command creation requests that carry `credential_passwords` or a top-level launch password field require a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` (§6.3).
 `AWX_AXI_READ_ONLY=1` still refuses every passthrough write at the transport seam (§6.5); it applies only when set to a true value.
@@ -421,7 +420,8 @@ Minting a token is a POST and is also forbidden under that boundary; §5.1 descr
 
 `AWX_AXI_READ_ONLY=1` makes `HttpTransport` refuse every non-GET request before issuing it, raising `READ_ONLY_VIOLATION`.
 The live harness sets this variable unconditionally.
-The configuration, delete, and security gates also remain enforced at the transport seam for every tag except the raw `api` passthrough's, which only the read-only flag refuses.
+The transport enforces configuration, deletion and security gates for their dedicated risk tags.
+The raw API domain applies the bulk launch and credential-password safeguards in §6.1.
 Tests verify write refusal and that the live suite issues no non-GET requests.
 Credentials and controller-specific values must never appear in fixtures, logs, reports, or committed files.
 
@@ -1387,7 +1387,7 @@ Mutation safety is verified offline; no comparative performance or live mutation
 14. **`count_disabled` is never sent.**
     It would drop the total count that AXI §4's `count: N of M total` line depends on.
 15. **Dedicated deletes require confirmation and the delete gate.**
-    The raw `api` passthrough is ungated by the 2026-11-30 decision. §2 and §6 describe the shipped mutation boundary.
+    The raw `api` passthrough follows the safeguards in §6.1.
 16. **Secrets cannot be flags, enforced by a registration-time guard.**
     A name-pattern check in `core/flags.ts` that fails its own unit test if someone adds `--token`. §5.3.
 17. **`job watch` has a hard default timeout of 600s and exits with the job's outcome.**

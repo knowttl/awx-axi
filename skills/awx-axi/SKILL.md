@@ -54,7 +54,7 @@ Use the documented 0600 file flags for secret-bearing inputs.
 Credential and identity writes, role grants, team credential creation, and token operations require `AWX_AXI_ALLOW_SECURITY_WRITES=1`.
 Ordinary configuration writes require `AWX_AXI_ALLOW_CONFIG_WRITES=1`.
 Deletes require `AWX_AXI_ALLOW_DELETES=1`.
-These gates, previews and `--confirm` apply to dedicated commands; the raw `api` passthrough has none of them.
+These gates, previews and `--confirm` apply to dedicated commands.
 Operational actions such as launches, tests, syncs, and cancellation use the operational path.
 `AWX_AXI_READ_ONLY=1` blocks every mutation at the transport boundary.
 Do not use write commands against a controller that has been designated read-only.
@@ -103,7 +103,10 @@ Built-in system-job-template definitions are also read-only; only their launch e
 Read-only generated commands: notification list, show <id>; activity-stream list, show <id>.
 Use the actual resource nouns above instead of inventing CRUD commands for generated history.
 Use `api get <path>` only for endpoints no dedicated noun covers; paths are relative to the API root, such as `jobs/1839/`.
-`api post|put|patch|delete <path>` send immediately, as freely as reads, with no preview, `--confirm`, write gate or journal entry; only `AWX_AXI_READ_ONLY=1` refuses them.
+`api post|put|patch|delete <path>` send immediately without a preview, `--confirm`, configuration, deletion or security gates, or a journal entry.
+`AWX_AXI_READ_ONLY=1` refuses these writes.
+Raw writes refuse `bulk/job_launch/`.
+Credential passwords for launch, relaunch and ad hoc command creation require a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
 Prefer a dedicated command when one exists, because it previews and gates the write.
 Put request bodies in a 0600 file passed with `--body-file`.
 

@@ -40,7 +40,10 @@ Exempt: validation-boundary tests, contract tests against an agreed schema or re
 - Keep the safety-gate contract in place by preserving `src/core/registry.ts` request kinds, `test/write-safety.test.ts`, and the captain's controller boundary.
 - The historical read-coverage audit is preserved on `archive/internal-docs`; `src/cli.ts` owns the current shipped domain inventory.
 - Use `https://raw.githubusercontent.com/surgex-labs/awx-mcp-server/main/AWX_MCP_QUERY_REFERENCE.md` as the awx-mcp capability source, and treat sections 13, 14, 15, 16, and 17 in that file as local Ansible/workspace capabilities rather than AWX REST API resources.
-- `AwxTransport` exports `post`, `put`, `patch`, `delete` guarded by `assertWritable` and safety environment variables (`AWX_AXI_READ_ONLY`, `AWX_AXI_ALLOW_CONFIG_WRITES`, `AWX_AXI_ALLOW_DELETES`, `AWX_AXI_ALLOW_SECURITY_WRITES`). Dedicated mutating subcommands default to `--dry-run` TOON preview unless `--confirm` is passed. The raw `api` write passthrough is deliberately ungated (owner decision 2026-11-30): it uses the `passthrough` risk tier, which skips preview, `--confirm`, the env gates and the journal, and only `AWX_AXI_READ_ONLY` refuses it; never route a dedicated command through that tier.
+- `AwxTransport` guards every write with `assertWritable` and honors `AWX_AXI_READ_ONLY=1`.
+  Dedicated mutations preview by default and use `--confirm` and their applicable configuration, deletion or security gate.
+  The `passthrough` tier belongs exclusively to raw `api` writes and skips preview, `--confirm`, those three gates and the journal.
+  The raw API domain refuses `bulk/job_launch/` and requires a private body file plus `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` for credential passwords on launch, relaunch and ad hoc creation.
 - The historical read-coverage sequence is retired; ad hoc command diagnostic depth and fine-grained role inspection remain roadmap priorities.
 - Keep this AGENTS file high-level, and continue to point to authoritative files or sources rather than rewriting endpoint schemas.
 

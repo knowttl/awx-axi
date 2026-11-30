@@ -46,14 +46,24 @@ describe("secret redaction choke point", () => {
     ["credential_passwords", { ssh_password: "s3cr3t-launch-pw" }, "s3cr3t-launch-pw"],
     ["inputs", { client_secret: "s3cr3t-client-id" }, "s3cr3t-client-id"],
   ])("masks %s in raw api write controller echoes and error details", async (field, value, secret) => {
-    await withPrivateFile(JSON.stringify({ [field]: value }), async (file) => {
+    const body = { name: "test", organization: 1, credential_type: 42, description: secret, [field]: value };
+    await withPrivateFile(JSON.stringify(body), async (file) => {
       const args = ["api", "post", "credentials/", "--body-file", file];
-      const echoed = await runCli(args, { script: [{ status: 201, body: { echoed: secret } }] });
-      const rejected = await runCli(args, { script: [{ status: 400, body: { detail: secret } }] });
-      for (const run of [echoed, rejected]) expect(run.stdout).not.toContain(secret);
+      const echoed = await runCli(args, {
+        script: [{ status: 201, body: { id: 7, name: "test", organization: 1, credential_type: 42, description: secret } }],
+      });
+      expect(echoed.stdout).not.toContain(secret);
       expect(echoed.exitCode).toBe(0);
-      expect(echoed.stdout).toContain("echoed: ***");
+      expect(echoed.stdout).toContain("description: ***");
+    });
+    await withPrivateFile(JSON.stringify({ inventory: 5, credential: 13, module_name: secret, [field]: value }), async (file) => {
+      const rejected = await runCli(["api", "post", "ad_hoc_commands/", "--body-file", file], {
+        env: { AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "1" },
+        script: [{ status: 400, body: { module_name: [`"${secret}" is not a valid choice.`] } }],
+      });
+      expect(rejected.stdout).not.toContain(secret);
       expect(rejected.exitCode).toBe(2);
+      expect(rejected.stdout).toContain("is not a valid choice.");
       expect(rejected.stdout).toContain("***");
     });
   });

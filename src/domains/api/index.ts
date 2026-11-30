@@ -26,6 +26,14 @@ const SAFE_PATH = /^[A-Za-z0-9_.~%@+/-]+$/;
 const LAUNCH_PASSWORD_FIELDS = new Set([
   "credential_passwords", "ssh_password", "ssh_key_unlock", "become_password", "vault_password",
 ]);
+const AD_HOC_COLLECTION_PATH = /^(?:(?:[^/]+\/)*v[0-9]+\/)?(?:(?:inventories|groups|hosts)\/(?:[0-9]+|[^/]*\+\+[^/]*)\/)?ad_hoc_commands$/;
+const WRITE_POLICY_HELP = [
+  "Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.",
+  "AWX_AXI_READ_ONLY=1 refuses writes.",
+  "Raw writes refuse bulk/job_launch/.",
+];
+const PASSWORD_POLICY_HELP =
+  "Credential passwords for launch, relaunch or ad hoc creation require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.";
 
 const RESPONSE_SCHEMA = {
   label: "api_response",
@@ -136,7 +144,7 @@ function writePlan(method: HttpMutationMethod) {
       ]);
     }
     const startsRun = /(?:^|\/)(?:re)?launch$/.test(normalized) ||
-      (method === "POST" && /(?:^|\/)ad_hoc_commands$/.test(normalized));
+      (method === "POST" && AD_HOC_COLLECTION_PATH.test(normalized));
     if (body !== undefined && startsRun &&
       Object.keys(body).some((key) => LAUNCH_PASSWORD_FIELDS.has(key) || key.startsWith("vault_password."))) {
       if (!booleanEnv(input.context.env, "AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS")) {
@@ -163,11 +171,11 @@ function writeSubcommand(method: HttpMutationMethod, example: string): Subcomman
     help: [
       `awx-axi api ${name} <path>${hasBody ? " [--body-file <path>]" : ""}`,
       "",
-      `Sends ${method} to the AWX API immediately, as freely as \`api get\` reads.`,
-      "There is no preview, --confirm, write gate or write journal; only AWX_AXI_READ_ONLY=1 refuses it.",
+      `Sends ${method} to the AWX API.`,
+      ...WRITE_POLICY_HELP,
       ...(hasBody ? [
         "Request bodies must be in a private --body-file (0600).",
-        "Credential passwords for launch, relaunch or ad hoc creation require AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.",
+        PASSWORD_POLICY_HELP,
       ] : []),
       "",
       "Examples:",
@@ -194,8 +202,8 @@ export const apiDomain: Domain = defineDomain({
     "  delete  <path>                       send a DELETE",
     "",
     "Paths are relative to the API root (jobs/1839/, not /api/v2/jobs/1839/).",
-    "Writes are sent immediately with no preview, --confirm or write gate; only AWX_AXI_READ_ONLY=1 refuses them.",
-    "bulk/job_launch/ is refused: bulk job launch is excluded from awx-axi.",
+    ...WRITE_POLICY_HELP,
+    PASSWORD_POLICY_HELP,
   ].join("\n"),
   subcommands: [
     {
