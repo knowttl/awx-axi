@@ -47,8 +47,8 @@ Use \`awx-axi auth login\` only when minting a token is authorized.
 ## When to use
 
 Use awx-axi for the complete supported AWX management surface: inspect resources, create and edit configuration, copy resources, delete resources, launch and cancel runs, manage associations, and manage RBAC subjects.
-All mutating commands preview the request as TOON by default.
-A mutation is sent only with \`--confirm\`, and the matching environment safety gate must also be enabled.
+Dedicated domain mutations preview the request as TOON by default.
+They require \`--confirm\` and any applicable environment safety gate before sending the request.
 
 Use \`job\` for unified job history, stdout, events, host summaries, cancellation, relaunch, and bounded polling.
 Use \`template\` and \`workflow\` to manage launch templates, inspect workflow-template nodes and topology separately from workflow-job-run nodes, manage edges and notification associations, credentials, labels, instance groups, and launches.
@@ -80,8 +80,8 @@ Do not use write commands against a controller that has been designated read-onl
 1. Run \`npx -y @knowttl/awx-axi\` for the current controller dashboard.
 2. Run \`npx -y @knowttl/awx-axi auth status\` to verify the configured credential.
 3. List and inspect the object before changing it: \`<noun> list\` and \`<noun> show <id|name>\`.
-4. Run the mutation without \`--confirm\` to inspect its dry-run payload.
-5. Re-run with \`--confirm\` and the required \`AWX_AXI_*\` gate only after the preview is correct.
+4. Run the dedicated mutation without \`--confirm\` to inspect its dry-run payload.
+5. Once the preview is correct, re-run the dedicated command with \`--confirm\` and any applicable \`AWX_AXI_*\` gate.
 6. Follow contextual \`help\` suggestions for the next read, watch, or rollback action.
 
 ## Commands
@@ -140,7 +140,7 @@ Run \`npx -y @knowttl/awx-axi --help\` for top-level usage, or \`npx -y @knowttl
 ## Tips
 
 - Use numeric ids when a name could be ambiguous.
-- Use \`--dry-run\` explicitly when composing a command in automation.
+- Use \`--dry-run\` explicitly when composing a dedicated mutation in automation.
 - Use \`job watch <id>\` after a launch, sync, or system job.
 - Use 0600 JSON files for credential inputs, notification configurations, notification messages, token-adjacent values, and other secret-bearing data.
 - Use \`inventory host-bulk-create\` and \`inventory host-bulk-delete\` for AWX's genuine bulk host endpoints.

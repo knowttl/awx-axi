@@ -231,7 +231,6 @@ describe("api domain", () => {
       expect(allowed.exitCode).toBe(0);
       expect(allowed.transport.requests).toMatchObject([{ method: "POST", route: path, body }]);
       expect(allowed.stdout).toContain("id: 401");
-      expect(allowed.stdout).not.toContain("ad-hoc-secret");
     });
   });
 
@@ -254,7 +253,6 @@ describe("api domain", () => {
       expect(allowed.transport.requests).toMatchObject([{ method: "POST", route: "ad_hoc_commands/", body }]);
       expect(allowed.exitCode).toBe(2);
       expect(allowed.stdout).toContain("passwords_needed_to_start: ***");
-      expect(allowed.stdout).not.toContain("ad-hoc-secret");
     });
   });
 

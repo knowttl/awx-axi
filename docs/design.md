@@ -367,7 +367,7 @@ Launch, relaunch and ad hoc command creation requests that carry `credential_pas
 `AWX_AXI_READ_ONLY=1` still refuses every passthrough write at the transport seam (§6.5); it applies only when set to a true value.
 Dedicated commands never use the `passthrough` tag, so every tier above keeps its preview, confirmation, gates and journal unchanged.
 
-### 6.2 Every mutation defaults to dry-run unless confirmed
+### 6.2 Dedicated mutations preview by default
 
 Dedicated mutating commands default to a dry run unless `--confirm` is explicitly passed; the raw `api` passthrough does not (§6.1).
 The dry run prints exactly what would be sent, resolving names to ids, without issuing the mutation:
