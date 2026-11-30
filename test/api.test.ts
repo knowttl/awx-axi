@@ -70,22 +70,29 @@ describe("api domain", () => {
   });
 
   it.each([
-    ["post", "POST", "labels/"],
-    ["put", "PUT", "labels/7/"],
-    ["patch", "PATCH", "labels/7/"],
-    ["delete", "DELETE", "labels/7/"],
-    ["post", "POST", "bulk/host_delete/"],
-    ["post", "POST", "credentials/"],
-    ["patch", "PATCH", "job_templates/credentials/"],
-    ["post", "POST", "job_templates/launch/"],
-    ["post", "POST", "users/3/roles/"],
-  ])("%s sends %s %s immediately with no write gate, preview or confirmation", async (verb, method, path) => {
-    const run = await runCli(["api", verb, path], { env: {}, script: [{ status: 204 }] });
-
-    expect(run.exitCode).toBe(0);
-    expect(run.transport.requests).toMatchObject([{ method, route: path }]);
-    expect(run.stdout).toContain("status: 204");
-    expect(run.stdout).not.toContain("dry_run");
+    ["post", "POST", "hosts/", { name: "host1", inventory: 1 }, { status: 201, body: { id: 7, name: "host1", inventory: 1 } }],
+    ["put", "PUT", "hosts/7/", { name: "host1", inventory: 1 }, { status: 200, body: { id: 7, name: "host1", inventory: 1 } }],
+    ["patch", "PATCH", "hosts/7/", { enabled: false }, { status: 200, body: { id: 7, enabled: false } }],
+    ["delete", "DELETE", "hosts/7/", undefined, { status: 204 }],
+    ["post", "POST", "bulk/host_delete/", { hosts: [7] }, { status: 201, body: { hosts: { 7: "The host host1 was deleted" } } }],
+    ["post", "POST", "credentials/", { name: "machine", credential_type: 1, organization: 1 }, {
+      status: 201, body: { id: 3, name: "machine", credential_type: 1, organization: 1, inputs: {} },
+    }],
+    ["post", "POST", "job_templates/7/credentials/", { id: 3 }, { status: 204 }],
+    ["post", "POST", "job_templates/7/launch/", undefined, { status: 201, body: { id: 1844, job: 1844, ignored_fields: {} } }],
+    ["post", "POST", "users/3/roles/", { id: 5 }, { status: 204 }],
+  ] as const)("%s sends %s %s immediately with no write gate, preview or confirmation", async (verb, method, path, body, response) => {
+    const args = ["api", verb, path];
+    const options = { env: {}, script: [response] };
+    const check = async (argv: string[]) => {
+      const run = await runCli(argv, options);
+      expect(run.exitCode).toBe(0);
+      expect(run.transport.requests).toEqual([{ method, route: path, query: {}, body, tag: "passthrough" }]);
+      expect(run.stdout).toContain(`status: ${response.status}`);
+      expect(run.stdout).not.toContain("dry_run");
+    };
+    if (body === undefined) await check(args);
+    else await withBody(JSON.stringify(body), (file) => check([...args, "--body-file", file]));
   });
 
   it.each(["post", "put", "patch", "delete"])("%s is refused when AWX_AXI_READ_ONLY is explicitly set", async (verb) => {
@@ -108,22 +115,6 @@ describe("api domain", () => {
 
     expect(run.exitCode).toBe(2);
     expect(run.transport.requests).toEqual([]);
-  });
-
-  it.each([
-    ["post", "POST"],
-    ["put", "PUT"],
-    ["patch", "PATCH"],
-  ])("%s sends the parsed body as %s", async (verb, method) => {
-    await withBody('{"name":"prod","organization":1}', async (file) => {
-      const run = await runCli(["api", verb, "labels/9/", "--body-file", file], {
-        script: [{ status: 200, body: { id: 9, name: "prod" } }],
-      });
-      expect(run.transport.requests).toEqual([
-        { method, route: "labels/9/", query: {}, body: { name: "prod", organization: 1 }, tag: "passthrough" },
-      ]);
-      expect(run.stdout).toContain("status: 200");
-    });
   });
 
   it("post reads the body from a private file and rejects a group-readable one", async () => {
@@ -159,18 +150,31 @@ describe("api domain", () => {
     expect(run.exitCode).toBe(2);
   });
 
-  it("requires a private file and password gate for launch passwords", async () => {
-    await withBody('{"credential_passwords":{"ssh_password":"sensitive-value"}}', async (file) => {
-      const args = ["api", "post", "job_templates/1/launch/", "--body-file", file];
+  it.each([
+    ["job_templates/1/launch/", { credential_passwords: { ssh_password: "sensitive-value" } }],
+    ["job_templates/1/launch/", { ssh_password: "sensitive-value" }],
+    ["jobs/1843/relaunch/", { credential_passwords: { ssh_password: "sensitive-value" } }],
+    ["jobs/1843/relaunch/", { ssh_key_unlock: "sensitive-value" }],
+    ["jobs/1843/relaunch/", { become_password: "sensitive-value" }],
+    ["jobs/1843/relaunch/", { vault_password: "sensitive-value" }],
+    ["jobs/1843/relaunch/", { "vault_password.prod": "sensitive-value" }],
+  ] as const)("requires a private file and password gate for %s with %j", async (path, body) => {
+    await withBody(JSON.stringify(body), async (file) => {
+      const args = ["api", "post", path, "--body-file", file];
       const refused = await runCli(args);
+      expect(refused.exitCode).toBe(2);
       expect(refused.stdout).toContain("LAUNCH_INPUT_REQUIRED");
       expect(refused.transport.requests).toEqual([]);
 
-      const allowed = await runCli(args, { env: { AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "1" }, script: [{ status: 201, body: { id: 1844, echoed: "sensitive-value" } }] });
+      const allowed = await runCli(args, {
+        env: { AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "1" },
+        script: [{ status: 201, body: { id: 1844, job: 1844, description: "sensitive-value" } }],
+      });
       expect(allowed.exitCode).toBe(0);
       expect(allowed.transport.requests).toMatchObject([
-        { method: "POST", route: "job_templates/1/launch/", body: { credential_passwords: { ssh_password: "sensitive-value" } } },
+        { method: "POST", route: path, body },
       ]);
+      expect(allowed.stdout).toContain("description: ***");
       expect(allowed.stdout).not.toContain("sensitive-value");
     });
   });
@@ -178,15 +182,19 @@ describe("api domain", () => {
   it("masks custom credential inputs in controller responses", async () => {
     await withBody('{"inputs":{"custom_field":"sensitive-value"}}', async (file) => {
       const run = await runCli(["api", "post", "credentials/", "--body-file", file], { script: [{ status: 400, body: { detail: "sensitive-value" } }] });
+      expect(run.exitCode).toBe(2);
+      expect(run.stdout).toContain("credentials/: ***");
       expect(run.stdout).not.toContain("sensitive-value");
     });
   });
 
-  it.each(["bulk/job_launch/", "Bulk/Job_Launch"])("refuses %s because bulk job launch is excluded", async (path) => {
-    const run = await runCli(["api", "post", path]);
-    expect(run.exitCode).toBe(2);
-    expect(run.stdout).toContain("bulk job launch is excluded");
-    expect(run.transport.requests).toEqual([]);
+  it.each(["bulk/job_launch/", "Bulk/Job_Launch", "v2/bulk/job_launch/", "v2/%62ulk/job_launch/"])("refuses writes to %s because bulk job launch is excluded", async (path) => {
+    for (const verb of ["post", "put", "patch", "delete"]) {
+      const run = await runCli(["api", verb, path]);
+      expect(run.exitCode).toBe(2);
+      expect(run.stdout).toContain("bulk job launch is excluded");
+      expect(run.transport.requests).toEqual([]);
+    }
   });
 
   it.each([
@@ -195,6 +203,8 @@ describe("api domain", () => {
   ])("masks serialized %s extra_vars secrets in controller responses", async (_format, body) => {
     await withBody(body, async (file) => {
       const run = await runCli(["api", "post", "job_templates/7/launch/", "--body-file", file], { script: [{ status: 400, body: { detail: "hunter2" } }] });
+      expect(run.exitCode).toBe(2);
+      expect(run.stdout).toContain("job_templates/7/launch/: ***");
       expect(run.stdout).not.toContain("hunter2");
     });
   });
@@ -202,6 +212,7 @@ describe("api domain", () => {
   it("keeps non-secret serialized extra_vars visible in controller responses", async () => {
     await withBody('{"extra_vars":"{\\"env\\":\\"prod\\"}"}', async (file) => {
       const run = await runCli(["api", "post", "job_templates/7/launch/", "--body-file", file], { script: [{ status: 201, body: { extra_vars: '{"env":"prod"}' } }] });
+      expect(run.exitCode).toBe(0);
       expect(run.stdout).toContain("prod");
     });
   });
@@ -214,6 +225,8 @@ describe("api domain", () => {
       const failure = await runCli(args, { script: [{ status: 400, body: { detail: `Invalid variables: ${extraVars}` } }] });
       expect(success.exitCode).toBe(0);
       expect(failure.exitCode).toBe(2);
+      expect(success.stdout).toContain("echoed: ***");
+      expect(failure.stdout).toContain("Invalid variables: ***");
       expect(success.stdout).not.toContain("hunter2");
       expect(failure.stdout).not.toContain("hunter2");
     });
@@ -226,6 +239,8 @@ describe("api domain", () => {
     });
     const write = await runCli(["api", "post", "credentials/"], { script: [{ status: 201, body: credential }] });
     for (const run of [read, write]) {
+      expect(run.exitCode).toBe(0);
+      expect(run.stdout).toContain("***");
       expect(run.stdout).not.toContain("ssh-key-material");
       expect(run.stdout).not.toContain("svc-account");
     }
@@ -255,6 +270,8 @@ describe("api domain", () => {
       expect(failure.stdout).not.toContain(secret);
       expect(success.exitCode).toBe(0);
       expect(failure.exitCode).toBe(2);
+      expect(success.stdout).toContain("echoed: ***");
+      expect(failure.stdout).toContain("credentials/: ***");
     });
   });
 
@@ -266,6 +283,7 @@ describe("api domain", () => {
       const failure = await runCli(["api", "post", "notification_templates/", "--body-file", file], { script: [{ status: 400, body: { detail: "abc123" } }] });
       expect(failure.stdout).not.toContain("abc123");
       expect(failure.exitCode).toBe(2);
+      expect(failure.stdout).toContain("notification_templates/: ***");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

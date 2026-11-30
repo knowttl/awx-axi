@@ -282,20 +282,16 @@ export class HttpTransport implements AwxTransport {
   async #get(route: string, query: Query, allowText: boolean, budget?: ReadBudget): Promise<AwxResponse> {
     const attempts = this.#options.attempts ?? 3;
     consumeRead(budget);
-    let response = await this.#send("GET", route, query, undefined, allowText, budget);
+    let response = await this.#sendRead(route, query, allowText, budget);
 
     for (let attempt = 1; attempt < attempts && isBusy(response.status); ) {
       await (this.#options.sleep ?? sleep)(Math.max(0, Math.min(200 * attempt, budget === undefined ? Infinity : budget.deadline - Date.now())));
       attempt += 1;
       consumeRead(budget);
-      response = await this.#send("GET", route, query, undefined, allowText, budget);
+      response = await this.#sendRead(route, query, allowText, budget);
     }
 
     return response;
-  }
-
-  #getEnv(): Record<string, string | undefined> | boolean {
-    return this.#options.env ?? this.#options.readOnly;
   }
 
   /**
@@ -303,23 +299,24 @@ export class HttpTransport implements AwxTransport {
    * so no retry path, subcommand, or future contributor can bypass them.
    */
   async post(route: string, body?: unknown, tag?: RiskTier): Promise<AwxResponse> {
-    assertWritable(this.#getEnv(), "POST", route, tag);
-    return this.#send("POST", route, {}, body, false, undefined, tag !== "passthrough");
+    return this.#mutate("POST", route, body, tag);
   }
 
   async put(route: string, body?: unknown, tag?: RiskTier): Promise<AwxResponse> {
-    assertWritable(this.#getEnv(), "PUT", route, tag);
-    return this.#send("PUT", route, {}, body, false, undefined, tag !== "passthrough");
+    return this.#mutate("PUT", route, body, tag);
   }
 
   async patch(route: string, body?: unknown, tag?: RiskTier): Promise<AwxResponse> {
-    assertWritable(this.#getEnv(), "PATCH", route, tag);
-    return this.#send("PATCH", route, {}, body, false, undefined, tag !== "passthrough");
+    return this.#mutate("PATCH", route, body, tag);
   }
 
   async delete(route: string, tag?: RiskTier): Promise<AwxResponse> {
-    assertWritable(this.#getEnv(), "DELETE", route, tag);
-    return this.#send("DELETE", route, {}, undefined, false, undefined, tag !== "passthrough");
+    return this.#mutate("DELETE", route, undefined, tag);
+  }
+
+  #mutate(method: string, route: string, body: unknown, tag?: RiskTier): Promise<AwxResponse> {
+    assertWritable(this.#options.env ?? this.#options.readOnly, method, route, tag);
+    return this.#sendResponse(method, route, {}, body, false, this.#options.signal, tag !== "passthrough");
   }
 
   async getPaged(
@@ -335,21 +332,18 @@ export class HttpTransport implements AwxTransport {
     return interpretText(await this.#get(route, { ...query, format: "json" }, false));
   }
 
-  async #send(
-    method: string,
+  async #sendRead(
     route: string,
     query: Query,
-    body: unknown,
-    allowText = false,
+    allowText: boolean,
     budget?: ReadBudget,
-    journaled = true,
   ): Promise<AwxResponse> {
-    if (budget === undefined) return this.#sendResponse(method, route, query, body, allowText, this.#options.signal, journaled);
+    if (budget === undefined) return this.#sendResponse("GET", route, query, undefined, allowText, this.#options.signal, false);
     const cancellation = new AbortController();
     const timer = setTimeout(() => cancellation.abort(), Math.max(0, budget.deadline - Date.now()));
     const signal = this.#options.signal === undefined ? cancellation.signal : AbortSignal.any([this.#options.signal, cancellation.signal]);
     try {
-      const response = await this.#sendResponse(method, route, query, body, allowText, signal, journaled);
+      const response = await this.#sendResponse("GET", route, query, undefined, allowText, signal, false);
       if (Date.now() >= budget.deadline) throw new AxiError("inspection time budget exhausted", "TIME_BUDGET");
       return response;
     } catch (cause) {
@@ -388,7 +382,7 @@ export class HttpTransport implements AwxTransport {
       headers["Content-Type"] = "application/json";
     }
 
-    const journal = journaled && method !== "GET" && this.#options.env !== undefined
+    const journal = journaled && this.#options.env !== undefined
       ? { files: new PrivateFiles(), path: writeLogPath(this.#options.env) } : undefined;
     if (journal) journal.files.withLock(journal.path, () => {
       journal.files.write(journal.path, journal.files.read(journal.path, true) ?? "");

@@ -23,6 +23,9 @@ import {
 import type { AwxResponse, Query } from "../../core/transport.js";
 
 const SAFE_PATH = /^[A-Za-z0-9_.~%@+/-]+$/;
+const LAUNCH_PASSWORD_FIELDS = new Set([
+  "credential_passwords", "ssh_password", "ssh_key_unlock", "become_password", "vault_password",
+]);
 
 const RESPONSE_SCHEMA = {
   label: "api_response",
@@ -128,13 +131,14 @@ function writePlan(method: HttpMutationMethod) {
     const path = parsePath(input.args[0] as string, method.toLowerCase());
     const body = readBody(input.flags);
     const normalized = decodeURIComponent(path).toLowerCase().replace(/\/+$/, "");
-    if (normalized === "bulk/job_launch") {
+    if (/(?:^|\/)bulk\/job_launch$/.test(normalized)) {
       throw validationError("`api` refuses bulk/job_launch/: bulk job launch is excluded from awx-axi (design.md section 2)", [
         "Launch jobs one at a time with `awx-axi template launch` or `awx-axi workflow launch`",
       ]);
     }
-    if (body?.credential_passwords !== undefined && /(?:^|\/)launch$/.test(normalized)) {
-      if (typeof input.flags["body-file"] !== "string" || !booleanEnv(input.context.env, "AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS")) {
+    if (body !== undefined && /(?:^|\/)(?:re)?launch$/.test(normalized) &&
+      Object.keys(body).some((key) => LAUNCH_PASSWORD_FIELDS.has(key) || key.startsWith("vault_password."))) {
+      if (!booleanEnv(input.context.env, "AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS")) {
         throw new AxiError("credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1", "LAUNCH_INPUT_REQUIRED");
       }
     }
