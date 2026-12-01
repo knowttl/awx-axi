@@ -1823,14 +1823,16 @@ api: the raw AWX REST API, for endpoints no dedicated noun covers
 
 Subcommands:
   get     <path> [--query <k=v&k=v>]   read any endpoint
-  post    <path> [--body-file <path>]   preview or send a POST
-  put     <path> [--body-file <path>]   preview or send a PUT
-  patch   <path> [--body-file <path>]   preview or send a PATCH
-  delete  <path>                       preview or send a DELETE
+  post    <path> [--body-file <path>]   send a POST
+  put     <path> [--body-file <path>]   send a PUT
+  patch   <path> [--body-file <path>]   send a PATCH
+  delete  <path>                       send a DELETE
 
 Paths are relative to the API root (jobs/1839/, not /api/v2/jobs/1839/).
-Writes preview unless --confirm is passed.
-bulk/job_launch/ is refused: bulk job launch is excluded from awx-axi.
+Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
+AWX_AXI_READ_ONLY=1 refuses writes.
+Raw writes refuse bulk/job_launch/.
+Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 ```
 
 ### api get
@@ -1849,58 +1851,61 @@ Examples:
 ### api post
 
 ```text
-awx-axi api post <path> [--body-file <path>] [--confirm] [--dry-run]
+awx-axi api post <path> [--body-file <path>]
 
-Sends POST to the AWX API. Previews by default; --confirm sends it.
-Requires AWX_AXI_ALLOW_SECURITY_WRITES=1 and applicable configuration or delete gates.
-Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
-The method, timestamp and status go to the write journal; the payload does not.
+Sends POST to the AWX API.
+Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
+AWX_AXI_READ_ONLY=1 refuses writes.
+Raw writes refuse bulk/job_launch/.
 Request bodies must be in a private --body-file (0600).
+Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
-  awx-axi api post jobs/1839/cancel/ --confirm
+  awx-axi api post jobs/1839/cancel/
 ```
 
 ### api put
 
 ```text
-awx-axi api put <path> [--body-file <path>] [--confirm] [--dry-run]
+awx-axi api put <path> [--body-file <path>]
 
-Sends PUT to the AWX API. Previews by default; --confirm sends it.
-Requires AWX_AXI_ALLOW_SECURITY_WRITES=1 and applicable configuration or delete gates.
-Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
-The method, timestamp and status go to the write journal; the payload does not.
+Sends PUT to the AWX API.
+Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
+AWX_AXI_READ_ONLY=1 refuses writes.
+Raw writes refuse bulk/job_launch/.
 Request bodies must be in a private --body-file (0600).
+Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
-  awx-axi api put jobs/1839/cancel/ --confirm
+  awx-axi api put job_templates/7/ --body-file template.json
 ```
 
 ### api patch
 
 ```text
-awx-axi api patch <path> [--body-file <path>] [--confirm] [--dry-run]
+awx-axi api patch <path> [--body-file <path>]
 
-Sends PATCH to the AWX API. Previews by default; --confirm sends it.
-Requires AWX_AXI_ALLOW_SECURITY_WRITES=1 and applicable configuration or delete gates.
-Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
-The method, timestamp and status go to the write journal; the payload does not.
+Sends PATCH to the AWX API.
+Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
+AWX_AXI_READ_ONLY=1 refuses writes.
+Raw writes refuse bulk/job_launch/.
 Request bodies must be in a private --body-file (0600).
+Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
 Examples:
-  awx-axi api patch jobs/1839/cancel/ --confirm
+  awx-axi api patch job_templates/7/ --body-file changes.json
 ```
 
 ### api delete
 
 ```text
-awx-axi api delete <path> [--confirm] [--dry-run]
+awx-axi api delete <path>
 
-Sends DELETE to the AWX API. Previews by default; --confirm sends it.
-Requires AWX_AXI_ALLOW_SECURITY_WRITES=1 and applicable configuration or delete gates.
-Launch credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
-The method, timestamp and status go to the write journal; the payload does not.
+Sends DELETE to the AWX API.
+Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
+AWX_AXI_READ_ONLY=1 refuses writes.
+Raw writes refuse bulk/job_launch/.
 
 Examples:
-  awx-axi api delete labels/7/ --confirm
+  awx-axi api delete hosts/7/
 ```

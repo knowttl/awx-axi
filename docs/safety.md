@@ -2,10 +2,11 @@
 
 ## Write gates
 
-Domain mutations default to previews.
+Dedicated domain mutations default to previews.
 Use `--confirm` to execute; `--dry-run` forces a preview even with `--confirm`.
 Previews may perform reads to resolve names and validate input.
-`AWX_AXI_READ_ONLY=1` blocks every controller write, including login/logout, before a mutation reaches the wire.
+`AWX_AXI_READ_ONLY=1` blocks every controller write, including raw `api` writes and login/logout, before a mutation reaches the wire.
+An unset or false `AWX_AXI_READ_ONLY` leaves the applicable command gates in effect.
 All gates default to false and accept `1`, `true`, `0` or `false`, case-insensitively.
 
 | Capability | Required live opt-in |
@@ -19,25 +20,35 @@ All gates default to false and accept `1`, `true`, `0` or `false`, case-insensit
 | Create/edit notification templates with secret input | `--confirm` and `AWX_AXI_ALLOW_SECURITY_WRITES=1`; without secret input, the config gate applies |
 | Inventory source credential add/remove | `--confirm` and `AWX_AXI_ALLOW_SECURITY_WRITES=1` |
 | Template launch or job launch supplying credential passwords | `--confirm`, `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` and `--credential-passwords-file <path>` |
-| Raw `api` writes | `--confirm` and `AWX_AXI_ALLOW_SECURITY_WRITES=1`, plus applicable configuration, deletion and launch credential-password gates; passwords require a private body file |
+| Raw `api` writes | See [raw API writes](#raw-api-writes) |
 | `auth login` | Immediate token creation; username/password environment credentials; no preview or confirmation switch |
 | `auth logout` | Immediate upstream token revocation and local removal; both `AWX_AXI_ALLOW_DELETES=1` and `AWX_AXI_ALLOW_SECURITY_WRITES=1`; no preview or confirmation switch |
 
 The configuration, deletion and security gates select write families rather than forming a cumulative hierarchy.
-Raw API writes and logout are exceptions that can require multiple gates.
-Consult [command help](commands.md) for each operation's inputs and preview.
+Logout is the exception that requires two gates.
+Consult [command help](commands.md) for each operation's inputs.
 There is no separate CLI resource allowlist; use controller RBAC to restrict targets.
 
 Ad-hoc launch runs the supplied module against the target inventory.
 Approving a workflow gate can release downstream automation.
 Read the preview before confirming either action.
 
+## Raw API writes
+
+`api post|put|patch|delete` send immediately without a preview when read-only mode is off and skip the configuration, deletion and security gates.
+These commands reject `--confirm` and `--dry-run` as unknown flags.
+Raw writes refuse `bulk/job_launch/`.
+For `api post`, `api put` and `api patch`, supply any request body as a JSON object in a private `0600` file passed with `--body-file`.
+`api delete` takes only a path.
+For launch routes, ad hoc command creation, and relaunch of jobs or ad hoc commands, a body with `credential_passwords` or a top-level launch password field also requires `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
+See [credentials and data flow](#credentials-and-data-flow) for journal coverage.
+
 ## Permissions
 
 | API permission | Needed for |
 | --- | --- |
 | PAT with read scope and AWX RBAC visibility | Read commands and dashboard |
-| PAT with write scope plus the corresponding resource roles | Launch, approval, management and other confirmed writes |
+| PAT with write scope plus the corresponding resource roles | Raw API writes and dedicated resource mutations |
 | Username/password with token-creation permission | `auth login`, which requests scope `write` |
 
 Environment gates do not grant controller permissions.
@@ -55,5 +66,5 @@ CLI-owned protocol values and output markers are preserved.
 Controller requests send authentication plus requested query parameters or mutation payloads to the selected origin.
 Discovery makes unauthenticated metadata reads.
 Installation, skill installation and update commands contact their package or source services.
-Controller mutation responses record method, timestamp and status in the local write journal.
+Controller mutation responses from dedicated commands record method, timestamp and status in the local write journal; raw `api` writes are not journaled.
 The journal contains no request payload or credential.

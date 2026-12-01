@@ -104,6 +104,40 @@ describe("mutation journal failures", () => {
   });
 });
 
+describe("passthrough writes", () => {
+  const mutations = [
+    ["post", "POST", "hosts/", { name: "host1", inventory: 1 }, { status: 201, body: { id: 7, name: "host1", inventory: 1 } }],
+    ["put", "PUT", "hosts/7/", { name: "host1", inventory: 1 }, { status: 200, body: { id: 7, name: "host1", inventory: 1 } }],
+    ["patch", "PATCH", "hosts/7/", { enabled: false }, { status: 200, body: { id: 7, enabled: false } }],
+    ["delete", "DELETE", "hosts/7/", undefined, { status: 204 }],
+  ] as const;
+  const send = (http: HttpTransport, method: typeof mutations[number][0], route: string, body: unknown) =>
+    method === "delete" ? http.delete(route, "passthrough") : http[method](route, body, "passthrough");
+
+  it.each(mutations)("sends %s without write gates and without touching an insecure journal", async (method, verb, route, body, response) => {
+    const directory = mkdtempSync(join(tmpdir(), "awx-journal-"));
+    journals.push(directory);
+    const path = join(directory, "writes.log");
+    new PrivateFiles().write(path, "");
+    chmodSync(path, 0o640);
+    const { fetch, calls } = fixtureFetch([response]);
+    const http = new HttpTransport({ baseUrl: BASE, apiBasePath: "/api/v2/", readOnly: false, fetch, env: { AWX_AXI_WRITE_LOG: path } });
+    const result = await send(http, method, route, body);
+    expect(result.status).toBe(response.status);
+    expect(calls.map((call) => [call.method, call.url.href, call.body])).toEqual([
+      [verb, `${BASE}/api/v2/${route}`, body === undefined ? undefined : JSON.stringify(body)],
+    ]);
+    expect(readFileSync(path, "utf8")).toBe("");
+  });
+
+  it.each(mutations)("refuses %s when AWX_AXI_READ_ONLY is set", async (method, _verb, route, body) => {
+    const { fetch, calls } = fixtureFetch([]);
+    const http = new HttpTransport({ baseUrl: BASE, apiBasePath: "/api/v2/", readOnly: true, fetch, env: { AWX_AXI_READ_ONLY: "1" } });
+    await expect(send(http, method, route, body)).rejects.toMatchObject({ code: "READ_ONLY_VIOLATION" });
+    expect(calls).toHaveLength(0);
+  });
+});
+
 function transport(
   fixtures: readonly string[],
   options: { readOnly?: boolean; apiBasePath?: string } = {},

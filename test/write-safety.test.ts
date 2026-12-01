@@ -257,3 +257,36 @@ describe("Captain's mandatory default dry-run policy across mutating commands", 
     expect(run.stdout).toContain("this session is read-only");
   });
 });
+
+describe("api passthrough is open while dedicated commands keep their gates", () => {
+  it.each([
+    [["schedule", "edit", "30", "--disabled", "--confirm"], "CONFIG_WRITES_DISABLED"],
+    [["credential", "delete", "5", "--confirm"], "DELETE_WRITES_DISABLED"],
+  ])("refuses dedicated %j with %s when no gate is set", async (argv, code) => {
+    const run = await runCli(argv, { env: {} });
+
+    expect(run.stdout).toContain(code);
+    expect(run.transport.requests.every((r: RecordedRequest) => r.method === "GET")).toBe(true);
+  });
+
+  it.each([[["schedule", "edit", "30", "--disabled"]], [["credential", "delete", "5"]]])("previews dedicated %j without --confirm", async (argv) => {
+    const run = await runCli(argv, { env: {} });
+
+    expect(run.stdout).toContain("dry_run:");
+    expect(run.transport.requests.every((r: RecordedRequest) => r.method === "GET")).toBe(true);
+  });
+
+  it.each([
+    [["api", "patch", "schedules/30/"], "PATCH", "schedules/30/", {
+      status: 200,
+      body: { id: 30, type: "schedule", name: "nightly", enabled: true, rrule: "DTSTART:20260701T010000Z RRULE:FREQ=DAILY;INTERVAL=1" },
+    }],
+    [["api", "delete", "credentials/5/"], "DELETE", "credentials/5/", { status: 204 }],
+  ] as const)("sends passthrough %j with no gate set", async (argv, method, route, response) => {
+    const run = await runCli([...argv], { env: {}, script: [response] });
+
+    expect(run.exitCode).toBe(0);
+    expect(run.transport.requests).toMatchObject([{ method, route }]);
+    expect(run.stdout).toContain(`status: ${response.status}`);
+  });
+});
