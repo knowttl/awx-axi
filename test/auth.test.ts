@@ -344,6 +344,22 @@ describe("credential profiles", () => {
     expect(() => loadConfig(env)).toThrow(expect.objectContaining({ code: "CONFIG_MOVED" }));
   });
 
+  it("resolves default configuration and legacy token paths under the injected HOME (#96)", () => {
+    const configured = { HOME: environment().HOME! };
+    const configRoot = process.platform === "win32" ? join("AppData", "Roaming") : ".config";
+    const path = configPath(configured);
+    expect(path).toBe(join(configured.HOME, configRoot, "awx-axi", "config.json"));
+    files.write(path, JSON.stringify({ version: 1, profiles: { production } }));
+    expect(loadConfig(configured).profiles).toEqual({ production });
+    const legacy = { HOME: environment().HOME! };
+    const legacyToken = join(legacy.HOME, ".awx-axi", "token");
+    files.write(legacyToken, "legacy-secret");
+    expect(() => loadConfig(legacy)).toThrow(expect.objectContaining({
+      code: "CONFIG_MOVED",
+      message: expect.stringContaining(`configuration moved from ${legacyToken} to `),
+    }));
+  });
+
   it("accepts deprecated aliases with a notice and gives new names precedence", () => {
     const notices: string[] = [];
     const env = normalizeEnv({ CONTROLLER_HOST: production.origin, CONTROLLER_OAUTH_TOKEN: "old-token", AWX_AXI_TOKEN: "new-token" }, (notice) => notices.push(notice));

@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { AxiError } from "axi-sdk-js";
@@ -32,7 +31,7 @@ function controllerCachePath(origin: string, env: Env): string {
   const key = createHash("sha256").update(JSON.stringify([
     origin, env.AWX_AXI_API_BASE_PATH ?? null,
   ])).digest("hex");
-  return join(toolDirectory("state", env, process.platform, env.HOME || homedir()), "controllers", `${key}.json`);
+  return join(toolDirectory("state", env), "controllers", `${key}.json`);
 }
 
 export function readControllerMetadata(origin: string, env: Env): ControllerMetadata | undefined {
