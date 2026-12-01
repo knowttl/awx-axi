@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -32,6 +32,18 @@ function run(args: string[], home: string, extra: NodeJS.ProcessEnv = {}, execut
       resolve({ code: typeof error?.code === "number" ? error.code : 0, stdout, stderr });
     });
   });
+}
+
+async function inPool<T, R>(items: T[], work: (item: T) => Promise<R>): Promise<[T, R][]> {
+  const results: [T, R][] = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(availableParallelism(), 8, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = [items[index]!, await work(items[index]!)];
+    }
+  }));
+  return results;
 }
 
 function identity(stdout: string): void {
@@ -135,16 +147,14 @@ describe("the installed package (issue #65)", () => {
   });
 
   it("keeps every catalog subcommand help usable without authentication", async () => {
-    for (const domain of DOMAINS) {
-      for (const command of domain.subcommands) {
-        const result = await run([domain.name, command.name, "--help"], directory);
-        expect(result.code, `${domain.name} ${command.name}`).toBe(0);
-        expect(result.stdout).toContain(`awx-axi ${domain.name} ${command.name}`);
-        expect(result.stdout).not.toContain("code: AUTH_REQUIRED");
-      }
+    const catalog = DOMAINS.flatMap((domain) => domain.subcommands.map((command) => [domain.name, command.name]));
+    for (const [args, result] of await inPool(catalog, (args) => run([...args, "--help"], directory))) {
+      expect(result.code, args.join(" ")).toBe(0);
+      expect(result.stdout).toContain(`awx-axi ${args.join(" ")}`);
+      expect(result.stdout).not.toContain("code: AUTH_REQUIRED");
     }
-    for (const args of [["auth", "login"], ["auth", "status"], ["auth", "logout"], ["setup", "hooks"], ["config", "path"], ["profile", "list"], ["doctor"], ["update"]]) {
-      const result = await run([...args, "--help"], directory);
+    const commands = [["auth", "login"], ["auth", "status"], ["auth", "logout"], ["setup", "hooks"], ["config", "path"], ["profile", "list"], ["doctor"], ["update"]];
+    for (const [args, result] of await inPool(commands, (args) => run([...args, "--help"], directory))) {
       expect(result.code, args.join(" ")).toBe(0);
       expect(result.stdout).toContain(args[0]);
     }

@@ -67,7 +67,7 @@ export function normalizeEnv(env: Env, notice: (message: string) => void = (mess
   return normalized;
 }
 
-export function toolDirectory(kind: "config" | "state", env: Env, platform: NodeJS.Platform = process.platform, home = homedir()): string {
+export function toolDirectory(kind: "config" | "state", env: Env, platform: NodeJS.Platform = process.platform, home = env.HOME || homedir()): string {
   if (platform === "win32") {
     const base = env[kind === "config" ? "APPDATA" : "LOCALAPPDATA"];
     return win32.join(base && win32.isAbsolute(base) ? base : win32.join(home, "AppData", kind === "config" ? "Roaming" : "Local"), "awx-axi");
@@ -132,7 +132,7 @@ export function loadConfig(env: Env, selection: Selection = {}, files = new Priv
   const path = configPath(env, selection);
   const raw = files.read(path, false, verifyAcl);
   if (raw === undefined) {
-    const legacy = join(env.AWX_AXI_HOME ?? join(homedir(), ".awx-axi"), "token");
+    const legacy = join(env.AWX_AXI_HOME ?? join(env.HOME || homedir(), ".awx-axi"), "token");
     if (existsSync(legacy)) {
       throw new AxiError(`configuration moved from ${legacy} to ${path}`, "CONFIG_MOVED", [
         `Create ${path} using the profile/SecretRef format at https://github.com/knowttl/artium-axi/blob/main/docs/credential-standard.md; run auth login to create origin-bound state credentials`,
