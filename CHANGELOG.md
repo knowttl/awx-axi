@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0](https://github.com/knowttl/awx-axi/compare/awx-axi-v0.1.15...awx-axi-v0.2.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** send raw AWX writes immediately ([#94](https://github.com/knowttl/awx-axi/issues/94))
+
+### Features
+
+* **api:** send raw AWX writes immediately ([#94](https://github.com/knowttl/awx-axi/issues/94)) ([9a96713](https://github.com/knowttl/awx-axi/commit/9a9671322ee5bbc63c0fb89e38140a383b356a25))
+
 ## [0.1.15](https://github.com/knowttl/awx-axi/compare/awx-axi-v0.1.14...awx-axi-v0.1.15) (2026-11-13)
 
 
