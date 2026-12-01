@@ -6,7 +6,7 @@ Dedicated domain mutations default to previews.
 Use `--confirm` to execute; `--dry-run` forces a preview even with `--confirm`.
 Previews may perform reads to resolve names and validate input.
 `AWX_AXI_READ_ONLY=1` blocks every controller write, including raw `api` writes and login/logout, before a mutation reaches the wire.
-It refuses writes only when set to a true value; unset or false leaves writes open.
+An unset or false `AWX_AXI_READ_ONLY` leaves the applicable command gates in effect.
 All gates default to false and accept `1`, `true`, `0` or `false`, case-insensitively.
 
 | Capability | Required live opt-in |
@@ -20,26 +20,35 @@ All gates default to false and accept `1`, `true`, `0` or `false`, case-insensit
 | Create/edit notification templates with secret input | `--confirm` and `AWX_AXI_ALLOW_SECURITY_WRITES=1`; without secret input, the config gate applies |
 | Inventory source credential add/remove | `--confirm` and `AWX_AXI_ALLOW_SECURITY_WRITES=1` |
 | Template launch or job launch supplying credential passwords | `--confirm`, `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` and `--credential-passwords-file <path>` |
-| Raw `api` writes | Sent immediately with no preview, `--confirm`, configuration, deletion or security gate, or journal entry. Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` and a private body file. Raw writes refuse `bulk/job_launch/`. |
+| Raw `api` writes | See [raw API writes](#raw-api-writes) |
 | `auth login` | Immediate token creation; username/password environment credentials; no preview or confirmation switch |
 | `auth logout` | Immediate upstream token revocation and local removal; both `AWX_AXI_ALLOW_DELETES=1` and `AWX_AXI_ALLOW_SECURITY_WRITES=1`; no preview or confirmation switch |
 
 The configuration, deletion and security gates select write families rather than forming a cumulative hierarchy.
 Logout is the exception that requires two gates.
-`AWX_AXI_READ_ONLY=1` refuses raw `api` writes, and the controller still applies role-based access control.
-Consult [command help](commands.md) for each operation's inputs and preview.
+Consult [command help](commands.md) for each operation's inputs.
 There is no separate CLI resource allowlist; use controller RBAC to restrict targets.
 
 Ad-hoc launch runs the supplied module against the target inventory.
 Approving a workflow gate can release downstream automation.
 Read the preview before confirming either action.
 
+## Raw API writes
+
+`api post|put|patch|delete` send immediately without a preview when read-only mode is off and skip the configuration, deletion and security gates.
+These commands reject `--confirm` and `--dry-run` as unknown flags.
+Raw writes refuse `bulk/job_launch/`.
+For `api post`, `api put` and `api patch`, supply any request body as a JSON object in a private `0600` file passed with `--body-file`.
+`api delete` takes only a path.
+For launch routes, ad hoc command creation, and relaunch of jobs or ad hoc commands, a body with `credential_passwords` or a top-level launch password field also requires `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
+See [credentials and data flow](#credentials-and-data-flow) for journal coverage.
+
 ## Permissions
 
 | API permission | Needed for |
 | --- | --- |
 | PAT with read scope and AWX RBAC visibility | Read commands and dashboard |
-| PAT with write scope plus the corresponding resource roles | Launch, approval, management and other confirmed writes |
+| PAT with write scope plus the corresponding resource roles | Raw API writes and dedicated resource mutations |
 | Username/password with token-creation permission | `auth login`, which requests scope `write` |
 
 Environment gates do not grant controller permissions.

@@ -58,10 +58,8 @@ the boundary matters more than the heading's symmetry.
   The `api` domain exposes raw reads and writes beyond that list, subject to the passthrough policy in §6.1.
   It does not imply CRUD for every AWX noun: notification, activity-stream, and system-job records are generated history, so notifications and activity-stream entries remain read-only and system jobs support only their genuine cancel lifecycle action.
   Built-in system-job-template definitions are also read-only; only their genuine launch action is exposed.
-- **Every dedicated mutation defaults to dry-run and requires explicit confirmation.**
-  Without `--confirm`, a mutation prints a redacted preview and sends nothing; `--dry-run` forces that behavior even when `--confirm` is present.
-  The raw `api` passthrough is the one deliberate exception (§6.1).
-  `AWX_AXI_READ_ONLY=1` refuses every mutation, including raw `api` writes, at the transport seam before anything is sent.
+- **Dedicated domain mutations default to dry-run and require explicit confirmation.**
+  See §6.2 for previews and §6.5 for read-only enforcement.
 - **Ordinary configuration, deletes, and security-sensitive writes have separate environment gates.**
   Configuration-tagged requests require `AWX_AXI_ALLOW_CONFIG_WRITES=1`, delete-tagged requests require `AWX_AXI_ALLOW_DELETES=1`, and security-tagged requests require `AWX_AXI_ALLOW_SECURITY_WRITES=1`.
   The security gate covers credentials, roles, tokens, identity membership, and other operations that carry or confer sensitive access; the delete gate covers resource deletion, including bulk host deletion.
@@ -309,7 +307,7 @@ See [configuration](configuration.md#named-profiles-and-secretrefs) for the curr
 Unlike a read-only tool, awx-axi v1 has writes.
 This section is the framing that keeps them defensible.
 
-### 6.1 The three tiers
+### 6.1 Write risk tiers
 
 **Tier 1 - operational writes. Gated by default.**
 
@@ -360,16 +358,14 @@ Both classes retain the mandatory default dry-run behavior and require `--confir
 
 **The raw `api` passthrough**
 
-`api post|put|patch|delete` carry the `passthrough` risk tag.
-The maintainer decision of 2026-11-30 allows them to send immediately without a preview, `--confirm`, configuration, deletion or security gates, or a journal entry.
-Raw writes still refuse `bulk/job_launch/` (§2).
-Launch, ad hoc command creation, and relaunch of jobs or ad hoc commands requests that carry `credential_passwords` or a top-level launch password field require a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` (§6.3).
-`AWX_AXI_READ_ONLY=1` still refuses every passthrough write at the transport seam (§6.5); it applies only when set to a true value.
-Dedicated commands never use the `passthrough` tag, so every tier above keeps its preview, confirmation, gates and journal unchanged.
+The maintainer decision of 2026-11-30 reserves the `passthrough` risk tag for raw `api post|put|patch|delete` requests.
+`HttpTransport` applies the read-only check to this tag and skips journal handling.
+See [raw API writes](safety.md#raw-api-writes) for the user-facing policy.
 
 ### 6.2 Dedicated mutations preview by default
 
-Dedicated mutating commands default to a dry run unless `--confirm` is explicitly passed; the raw `api` passthrough does not (§6.1).
+Dedicated domain mutations default to a dry run unless `--confirm` is explicitly passed.
+`--dry-run` forces a preview even with `--confirm`.
 The dry run prints exactly what would be sent, resolving names to ids, without issuing the mutation:
 
 ```
@@ -421,7 +417,7 @@ Minting a token is a POST and is also forbidden under that boundary; §5.1 descr
 `AWX_AXI_READ_ONLY=1` makes `HttpTransport` refuse every non-GET request before issuing it, raising `READ_ONLY_VIOLATION`.
 The live harness sets this variable unconditionally.
 The transport enforces configuration, deletion and security gates for their dedicated risk tags.
-The raw API domain applies the bulk launch and credential-password safeguards in §6.1.
+The raw API domain checks the [passthrough request safeguards](safety.md#raw-api-writes) before handing a write to the transport.
 Tests verify write refusal and that the live suite issues no non-GET requests.
 Credentials and controller-specific values must never appear in fixtures, logs, reports, or committed files.
 

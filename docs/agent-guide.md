@@ -70,11 +70,8 @@ Prefer stdout `--tail 50` or `--lines 1-50`; `--full` does not bypass controller
 
 Only the table's reads belong in this investigation allowlist.
 Create/edit/copy/delete, association changes, grants/revokes, approvals, launches, relaunches, syncs, tests and cancellations change controller state.
-Dedicated domain mutations preview by default and require `--confirm`.
-Dedicated configuration, deletion and security writes also require their matching `AWX_AXI_ALLOW_*` gate.
-`api post|put|patch|delete` sends immediately without a preview, `--confirm`, configuration, deletion or security gates, or a journal entry.
-Raw writes refuse `bulk/job_launch/` and are blocked by `AWX_AXI_READ_ONLY=1`.
-Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
+Raw API writes send immediately when allowed and are outside the investigation allowlist.
+See [write gates](safety.md#write-gates) for dedicated commands and [raw API writes](safety.md#raw-api-writes) for passthrough rules.
 `auth login` mints a token and `auth logout` revokes one immediately, without a preview; neither is an investigation read.
 `setup`, `profile`, `config` and `update` are outside this controller-read list; some change local state.
 Never pass credentials as arguments; read-only mode blocks controller mutations, including token operations.

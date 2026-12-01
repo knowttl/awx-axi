@@ -81,13 +81,10 @@ See [agent integration](docs/agent-integration.md) for dashboard behavior and th
 
 ## Safety
 
-Dedicated domain operations are read-only by default: mutations produce previews until `--confirm` is supplied.
-`--dry-run` forces a preview even with `--confirm`; previews can read controller data.
-Configuration, delete and security writes additionally require their respective `AWX_AXI_ALLOW_*` gates.
-`api post|put|patch|delete` send immediately without a preview, `--confirm`, configuration, deletion or security gates, or a journal entry.
-Raw writes refuse `bulk/job_launch/`.
-Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
-`AWX_AXI_READ_ONLY=1` blocks every controller write, including raw `api` writes, login and logout; writes are allowed only while it is unset or false.
+Dedicated domain mutations preview by default and require `--confirm` to execute.
+`api post|put|patch|delete` send immediately.
+See the [raw API write policy](docs/safety.md#raw-api-writes) for flags and safeguards.
+Set `AWX_AXI_READ_ONLY=1` to block all controller writes, including raw API writes and token operations.
 `auth login` and `auth logout` act immediately and have no preview or confirmation switch.
 Credentials use environment references, private files or protected local state; never put secrets in command arguments or agent chat.
 Gates grant no AWX roles and there is no separate CLI resource allowlist; controller RBAC still applies.
