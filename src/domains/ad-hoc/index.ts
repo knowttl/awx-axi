@@ -205,6 +205,19 @@ function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
     ]);
   }
 
+  const extraVars =
+    typeof input.flags["extra-vars"] === "string"
+      ? JSON.stringify(parseExtraVars(input.flags["extra-vars"]))
+      : undefined;
+  const verbosity =
+    typeof input.flags.verbosity === "string"
+      ? parseInteger(input.flags.verbosity, "--verbosity", 0, 5)
+      : undefined;
+  const forks =
+    typeof input.flags.forks === "string"
+      ? parseInteger(input.flags.forks, "--forks", 0)
+      : undefined;
+
   const inventoryId = yield* resolveId(invArg, {
     listRoute: "inventories/",
     noun: "inventory",
@@ -214,12 +227,19 @@ function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
 
   let credentialId: number | undefined;
   if (typeof input.flags.credential === "string") {
-    credentialId = yield* resolveId(input.flags.credential, {
+    const rawCredential = input.flags.credential;
+    credentialId = yield* resolveId(rawCredential, {
       listRoute: "credentials/",
       noun: "credential",
       listCommand: "credential list",
       command: "ad-hoc launch",
     });
+    if (/^\d+$/.test(rawCredential)) {
+      const credentialRes = yield* read(`credentials/${credentialId}/`);
+      if (credentialRes.status !== 200) {
+        throw errorForResponse(credentialRes, { subject: `credential ${credentialId}` });
+      }
+    }
   }
 
   const moduleName = typeof input.flags["module-name"] === "string"
@@ -242,16 +262,10 @@ function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
 
   if (credentialId !== undefined) payload.credential = credentialId;
   if (typeof input.flags.limit === "string") payload.limit = input.flags.limit;
-  if (typeof input.flags["extra-vars"] === "string") {
-    payload.extra_vars = JSON.stringify(parseExtraVars(input.flags["extra-vars"]));
-  }
+  if (extraVars !== undefined) payload.extra_vars = extraVars;
   if (input.flags.become === true) payload.become_enabled = true;
-  if (typeof input.flags.verbosity === "string") {
-    payload.verbosity = parseInteger(input.flags.verbosity, "--verbosity", 0, 5);
-  }
-  if (typeof input.flags.forks === "string") {
-    payload.forks = parseInteger(input.flags.forks, "--forks", 0);
-  }
+  if (verbosity !== undefined) payload.verbosity = verbosity;
+  if (forks !== undefined) payload.forks = forks;
 
   if (!isLive(input.flags)) {
     return detailOutput({

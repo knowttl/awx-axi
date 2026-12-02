@@ -1,6 +1,187 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { main } from "../src/cli.js";
+import { HttpTransport } from "../src/core/transport.js";
 import { runCli } from "./support/run.js";
+
+interface FakeRequest {
+  readonly method: string;
+  readonly url: string;
+  readonly body: unknown;
+}
+
+/**
+ * Request-inspecting fake AWX controller over HttpTransport: validates
+ * credentials and `POST /api/v2/ad_hoc_commands/` payloads dynamically so
+ * tests prove which payload defects trigger 400/404 and which succeed.
+ */
+async function runAgainstFakeAwx(
+  argv: string[],
+  env: Record<string, string | undefined> = {},
+): Promise<{ stdout: string; exitCode: number; requests: FakeRequest[] }> {
+  const knownCredentials = new Map<number, { id: number; name: string; kind: string }>([
+    [101, { id: 101, name: "prod-ssh", kind: "ssh" }],
+  ]);
+  const requests: FakeRequest[] = [];
+
+  const fakeFetch = (
+    url: string,
+    init: { method: string; headers: Record<string, string>; body?: string },
+  ): Promise<Response> => {
+    const parsedUrl = new URL(url);
+    const parsedBody = init.body === undefined ? undefined : (JSON.parse(init.body) as Record<string, unknown>);
+    requests.push({ method: init.method, url: parsedUrl.pathname + parsedUrl.search, body: parsedBody });
+
+    const credDetailMatch = /^\/api\/v2\/credentials\/(\d+)\/$/.exec(parsedUrl.pathname);
+    if (init.method === "GET" && credDetailMatch !== null) {
+      const id = Number(credDetailMatch[1]);
+      const found = knownCredentials.get(id);
+      if (found === undefined) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ detail: "Not found." }), {
+            status: 404,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(found), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+
+    if (init.method === "GET" && parsedUrl.pathname === "/api/v2/credentials/") {
+      const exact = parsedUrl.searchParams.get("name");
+      const iexact = parsedUrl.searchParams.get("name__iexact");
+      const matches = [...knownCredentials.values()].filter((c) =>
+        exact !== null ? c.name === exact : iexact !== null ? c.name.toLowerCase() === iexact.toLowerCase() : true,
+      );
+      return Promise.resolve(
+        new Response(JSON.stringify({ count: matches.length, next: null, previous: null, results: matches }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+
+    if (init.method === "POST" && parsedUrl.pathname === "/api/v2/ad_hoc_commands/") {
+      const body = parsedBody ?? {};
+      if (body.credential === undefined || body.credential === null) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ credential: ["This field cannot be blank."] }), {
+            status: 400,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (typeof body.credential !== "number" || !knownCredentials.has(body.credential)) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ credential: [`Invalid pk "${String(body.credential)}" - object does not exist.`] }), {
+            status: 400,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (body.extra_vars !== undefined && typeof body.extra_vars !== "string") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ extra_vars: ["Must be a JSON/YAML string."] }), {
+            status: 400,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (body.become_enabled !== undefined && typeof body.become_enabled !== "boolean") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ become_enabled: ["Must be a boolean."] }), {
+            status: 400,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (
+        body.verbosity !== undefined &&
+        (typeof body.verbosity !== "number" || !Number.isInteger(body.verbosity) || body.verbosity < 0 || body.verbosity > 5)
+      ) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ verbosity: ["Must be an integer 0-5."] }), {
+            status: 400,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (
+        body.forks !== undefined &&
+        (typeof body.forks !== "number" || !Number.isInteger(body.forks) || body.forks < 0)
+      ) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ forks: ["Must be a non-negative integer."] }), {
+            status: 400,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ id: 403, status: "pending" }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }
+
+    return Promise.resolve(
+      new Response(JSON.stringify({ detail: `Unexpected ${init.method} ${parsedUrl.pathname}` }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  };
+
+  const tempDir = mkdtempSync(join(tmpdir(), "awx-adhoc-test-"));
+  const effectiveEnv: Record<string, string | undefined> = {
+    AWX_AXI_WRITE_LOG: join(tempDir, "writes.log"),
+    ...env,
+  };
+
+  const transport = new HttpTransport({
+    baseUrl: "https://awx.example.com",
+    apiBasePath: "/api/v2/",
+    readOnly: effectiveEnv.AWX_AXI_READ_ONLY === "1",
+    env: effectiveEnv,
+    fetch: fakeFetch,
+  });
+
+  const chunks: string[] = [];
+  const previousExitCode = process.exitCode;
+  process.exitCode = 0;
+
+  try {
+    await main({
+      argv,
+      stdout: {
+        write: (chunk) => {
+          chunks.push(chunk);
+        },
+      },
+      env: effectiveEnv,
+      createTransport: () => transport,
+      createBasicAuthTransport: () => transport,
+      sleep: () => Promise.resolve(),
+    });
+    return {
+      stdout: chunks.join(""),
+      exitCode: Number(process.exitCode ?? 0),
+      requests,
+    };
+  } finally {
+    process.exitCode = previousExitCode;
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+}
 
 describe("ad-hoc domain (design.md §7.2)", () => {
   it("ad-hoc list shows command run rows", async () => {
@@ -117,21 +298,97 @@ describe("ad-hoc domain (design.md §7.2)", () => {
     });
   });
 
-  it("ad-hoc launch surfaces AWX 400 when credential is omitted and required by controller", async () => {
-    const run = await runCli(
-      ["ad-hoc", "launch", "5", "--module-name", "win_service", "--module-args", "name=Spooler", "--confirm"],
-      {
-        script: [{ status: 400, body: { credential: ["This field cannot be blank."] } }],
-      },
-    );
+  it("ad-hoc launch reproduces #100 rejection without --credential and succeeds with machine credential, extra vars, limit, become, verbosity, and forks", async () => {
+    const rejected = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--module-name",
+      "win_service",
+      "--module-args",
+      "name=Spooler",
+      "--confirm",
+    ]);
 
-    expect(run.exitCode).toBe(2);
-    expect(run.stdout).toContain("credential: This field cannot be blank.");
-    expect(run.transport.requests[0]).toMatchObject({
-      method: "POST",
-      route: "ad_hoc_commands/",
-      body: { inventory: 5, module_name: "win_service", module_args: "name=Spooler" },
-    });
+    expect(rejected.exitCode).toBe(2);
+    expect(rejected.stdout).toContain("credential: This field cannot be blank.");
+    expect(rejected.requests).toEqual([
+      {
+        method: "POST",
+        url: "/api/v2/ad_hoc_commands/",
+        body: { inventory: 5, module_name: "win_service", module_args: "name=Spooler" },
+      },
+    ]);
+
+    const accepted = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--credential",
+      "prod-ssh",
+      "--module-name",
+      "win_service",
+      "--module-args",
+      "name=Spooler",
+      "--limit",
+      "web-01",
+      "--extra-vars",
+      '{"env":"prod","retries":2}',
+      "--become",
+      "--verbosity",
+      "2",
+      "--forks",
+      "10",
+      "--confirm",
+    ]);
+
+    expect(accepted.exitCode).toBe(0);
+    expect(accepted.stdout).toContain("id: 403");
+    expect(accepted.requests).toEqual([
+      {
+        method: "GET",
+        url: "/api/v2/credentials/?name=prod-ssh",
+        body: undefined,
+      },
+      {
+        method: "POST",
+        url: "/api/v2/ad_hoc_commands/",
+        body: {
+          inventory: 5,
+          credential: 101,
+          module_name: "win_service",
+          module_args: "name=Spooler",
+          limit: "web-01",
+          extra_vars: '{"env":"prod","retries":2}',
+          become_enabled: true,
+          verbosity: 2,
+          forks: 10,
+        },
+      },
+    ]);
+  });
+
+  it("ad-hoc launch verifies numeric credential ID and fails before any write when missing", async () => {
+    const missing = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--credential",
+      "999",
+      "--module-name",
+      "ping",
+      "--confirm",
+    ]);
+
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stdout).toContain("code: NOT_FOUND");
+    expect(missing.requests).toEqual([
+      {
+        method: "GET",
+        url: "/api/v2/credentials/999/",
+        body: undefined,
+      },
+    ]);
   });
 
   it("ad-hoc launch sends credential, extra_vars, limit, become_enabled, verbosity, and forks", async () => {
@@ -141,7 +398,7 @@ describe("ad-hoc domain (design.md §7.2)", () => {
         "launch",
         "5",
         "--credential",
-        "12",
+        "101",
         "--module-name",
         "shell",
         "--module-args",
@@ -158,20 +415,24 @@ describe("ad-hoc domain (design.md §7.2)", () => {
         "--confirm",
       ],
       {
-        script: [{ status: 201, body: { id: 403, status: "pending" } }],
+        script: ["credential-detail", { status: 201, body: { id: 403, status: "pending" } }],
       },
     );
 
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain("id: 403");
-    expect(run.transport.requests).toHaveLength(1);
+    expect(run.transport.requests).toHaveLength(2);
     expect(run.transport.requests[0]).toMatchObject({
+      method: "GET",
+      route: "credentials/101/",
+    });
+    expect(run.transport.requests[1]).toMatchObject({
       method: "POST",
       route: "ad_hoc_commands/",
       tag: "operational",
       body: {
         inventory: 5,
-        credential: 12,
+        credential: 101,
         module_name: "shell",
         module_args: "uptime",
         limit: "web-01",
@@ -190,7 +451,7 @@ describe("ad-hoc domain (design.md §7.2)", () => {
         "launch",
         "5",
         "--credential",
-        "12",
+        "101",
         "--module-name",
         "shell",
         "--module-args",
@@ -205,19 +466,19 @@ describe("ad-hoc domain (design.md §7.2)", () => {
         "--forks",
         "10",
       ],
-      { script: [] },
+      { script: ["credential-detail"] },
     );
 
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain("dry_run:");
-    expect(run.stdout).toContain("credential: 12");
+    expect(run.stdout).toContain("credential: 101");
     expect(run.stdout).toContain("limit: web-01");
     expect(run.stdout).toContain('extra_vars: "{\\"env\\":\\"prod\\"}"');
     expect(run.stdout).toContain("become_enabled: true");
     expect(run.stdout).toContain("verbosity: 2");
     expect(run.stdout).toContain("forks: 10");
     expect(run.stdout).toContain("would_send: POST ad_hoc_commands/");
-    expect(run.transport.requests).toHaveLength(0);
+    expect(run.transport.requests.every((r) => r.method === "GET")).toBe(true);
   });
 
   it("ad-hoc launch preview redacts sensitive keys inside extra_vars", async () => {
@@ -227,17 +488,17 @@ describe("ad-hoc domain (design.md §7.2)", () => {
         "launch",
         "5",
         "--credential",
-        "12",
+        "101",
         "--extra-vars",
         '{"env":"prod","db_password":"hunter2-secret-value"}',
       ],
-      { script: [] },
+      { script: ["credential-detail"] },
     );
 
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain("extra_vars: ***");
     expect(run.stdout).not.toContain("hunter2-secret-value");
-    expect(run.transport.requests).toHaveLength(0);
+    expect(run.transport.requests.every((r) => r.method === "GET")).toBe(true);
   });
 
   it("ad-hoc launch resolves credential name before posting", async () => {
@@ -303,7 +564,7 @@ describe("ad-hoc domain (design.md §7.2)", () => {
 
   it("ad-hoc launch rejects malformed --extra-vars, --verbosity, and --forks before any write", async () => {
     const badVars = await runCli(
-      ["ad-hoc", "launch", "5", "--credential", "12", "--extra-vars", "not-json", "--confirm"],
+      ["ad-hoc", "launch", "5", "--credential", "101", "--extra-vars", "not-json", "--confirm"],
       { script: [] },
     );
     expect(badVars.exitCode).toBe(2);
@@ -311,7 +572,7 @@ describe("ad-hoc domain (design.md §7.2)", () => {
     expect(badVars.transport.requests).toHaveLength(0);
 
     const badVerbosity = await runCli(
-      ["ad-hoc", "launch", "5", "--credential", "12", "--verbosity", "9", "--confirm"],
+      ["ad-hoc", "launch", "5", "--credential", "101", "--verbosity", "9", "--confirm"],
       { script: [] },
     );
     expect(badVerbosity.exitCode).toBe(2);
@@ -319,7 +580,7 @@ describe("ad-hoc domain (design.md §7.2)", () => {
     expect(badVerbosity.transport.requests).toHaveLength(0);
 
     const badForks = await runCli(
-      ["ad-hoc", "launch", "5", "--credential", "12", "--forks", "-1", "--confirm"],
+      ["ad-hoc", "launch", "5", "--credential", "101", "--forks", "-1", "--confirm"],
       { script: [] },
     );
     expect(badForks.exitCode).toBe(2);
@@ -329,20 +590,20 @@ describe("ad-hoc domain (design.md §7.2)", () => {
 
   it("ad-hoc launch respects --dry-run even with --confirm and refuses writes under AWX_AXI_READ_ONLY=1", async () => {
     const dryRun = await runCli(
-      ["ad-hoc", "launch", "5", "--credential", "12", "--become", "--confirm", "--dry-run"],
-      { script: [] },
+      ["ad-hoc", "launch", "5", "--credential", "101", "--become", "--confirm", "--dry-run"],
+      { script: ["credential-detail"] },
     );
     expect(dryRun.exitCode).toBe(0);
     expect(dryRun.stdout).toContain("dry_run:");
     expect(dryRun.stdout).toContain("become_enabled: true");
-    expect(dryRun.transport.requests).toHaveLength(0);
+    expect(dryRun.transport.requests.every((r) => r.method === "GET")).toBe(true);
 
     const readOnly = await runCli(
-      ["ad-hoc", "launch", "5", "--credential", "12", "--become", "--confirm"],
-      { script: [], env: { AWX_AXI_READ_ONLY: "1" } },
+      ["ad-hoc", "launch", "5", "--credential", "101", "--become", "--confirm"],
+      { script: ["credential-detail"], env: { AWX_AXI_READ_ONLY: "1" } },
     );
     expect(readOnly.exitCode).toBe(1);
     expect(readOnly.stdout).toContain("code: READ_ONLY_VIOLATION");
-    expect(readOnly.transport.requests).toHaveLength(0);
+    expect(readOnly.transport.requests.every((r) => r.method === "GET")).toBe(true);
   });
 });
