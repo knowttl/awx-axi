@@ -201,14 +201,20 @@ function isPlainMapping(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function hasCycle(value: unknown, ancestors = new WeakSet<object>()): boolean {
+function hasCycle(
+  value: unknown,
+  ancestors = new WeakSet<object>(),
+  visited = new WeakSet<object>(),
+): boolean {
   if (value === null || typeof value !== "object") return false;
   if (ancestors.has(value)) return true;
+  if (visited.has(value)) return false;
   ancestors.add(value);
   for (const child of Object.values(value)) {
-    if (hasCycle(child, ancestors)) return true;
+    if (hasCycle(child, ancestors, visited)) return true;
   }
   ancestors.delete(value);
+  visited.add(value);
   return false;
 }
 
@@ -241,7 +247,6 @@ function parseAdHocExtraVars(raw: string): string {
       merge: true,
       uniqueKeys: false,
       logLevel: "error",
-      maxAliasCount: -1,
     });
   } catch {
     throw validationError("--extra-vars must be a JSON object or YAML mapping", [
@@ -334,6 +339,9 @@ function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
   if (verbosity !== undefined) payload.verbosity = verbosity;
   if (forks !== undefined) payload.forks = forks;
 
+  // Operational write gates (docs/design.md:329-336, docs/safety.md:5-6,14):
+  // preview by default, act only with --confirm and without --dry-run, and
+  // enforce AWX_AXI_READ_ONLY=1 at transport. awx-axi has no --execute flag.
   if (!isLive(input.flags)) {
     return detailOutput({
       label: "dry_run",
@@ -424,7 +432,7 @@ export const adHocDomain: Domain = defineDomain({
     "ad-hoc: inspect and launch ad hoc commands",
     "",
     "Subcommands:",
-    "  launch   [<inventory>] [--inventory <id|name>] [--credential <id|name>] [--module-name <m>] [--module-args <a>] [--limit <h>] [--extra-vars '<json>'] [--become] [--verbosity <0-5>] [--forks <n>] [--wait] [--timeout <s>] [--confirm] [--dry-run]",
+    "  launch   [<inventory>] [--inventory <id|name>] [--credential <id|name>] [--module-name <m>] [--module-args <a>] [--limit <h>] [--extra-vars '<json|yaml>'] [--become] [--verbosity <0-5>] [--forks <n>] [--wait] [--timeout <s>] [--confirm] [--dry-run]",
     "  list     [--search <s>] [--limit <n>]",
     "  show     <id>",
     "  events   <id> [--host <h>] [--task <t>] [--limit <n>]",
@@ -433,7 +441,7 @@ export const adHocDomain: Domain = defineDomain({
   subcommands: [
     {
       name: "launch",
-      help: "awx-axi ad-hoc launch [<inventory>] [--inventory <id|name>] [--credential <id|name>] [--module-name <m>] [--module-args <a>] [--limit <h>] [--extra-vars '<json>'] [--become] [--verbosity <0-5>] [--forks <n>] [--wait] [--timeout <s>] [--confirm] [--dry-run]",
+      help: "awx-axi ad-hoc launch [<inventory>] [--inventory <id|name>] [--credential <id|name>] [--module-name <m>] [--module-args <a>] [--limit <h>] [--extra-vars '<json|yaml>'] [--become] [--verbosity <0-5>] [--forks <n>] [--wait] [--timeout <s>] [--confirm] [--dry-run]",
       flags: [
         { name: "inventory", description: "inventory id or name", takesValue: true },
         { name: "module-name", description: "module name (e.g. command)", takesValue: true },

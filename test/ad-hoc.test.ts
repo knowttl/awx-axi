@@ -481,6 +481,65 @@ describe("ad-hoc domain (design.md §7.2)", () => {
     expect(redacted).toEqual({ dry_run: { extra_vars: "***" } });
   });
 
+  it("ad-hoc launch rejects excessive nested YAML aliases before any request", async () => {
+    const aliasBomb = [
+      "a: &a [1, 2]",
+      "b: &b [*a, *a]",
+      "c: &c [*b, *b]",
+      "d: &d [*c, *c]",
+      "e: &e [*d, *d]",
+      "f: &f [*e, *e]",
+      "g: &g [*f, *f]",
+      "h: &h [*g, *g]",
+      "i: &i [*h, *h]",
+      "j: &j [*i, *i]",
+      "k: &k [*j, *j]",
+      "l: [*k, *k]",
+    ].join("\n");
+
+    const res = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--credential",
+      "prod-ssh",
+      "--extra-vars",
+      aliasBomb,
+    ]);
+
+    expect(res.exitCode).toBe(2);
+    expect(res.stdout).toContain("code: VALIDATION_ERROR");
+    expect(res.requests).toHaveLength(0);
+  });
+
+  it("redactResult preserves repeated acyclic object references while redacting true cycles", () => {
+    const shared = { region: "us-east-1", retries: 2 };
+    const acyclic = redactResult({
+      inventory_source: {
+        source_vars: {
+          defaults: shared,
+          primary: shared,
+          secondary: shared,
+        },
+      },
+    });
+    expect(acyclic).toEqual({
+      inventory_source: {
+        source_vars: {
+          defaults: { region: "us-east-1", retries: 2 },
+          primary: { region: "us-east-1", retries: 2 },
+          secondary: { region: "us-east-1", retries: 2 },
+        },
+      },
+    });
+
+    const cyclicNode: Record<string, unknown> = { region: "us-east-1" };
+    cyclicNode.self = cyclicNode;
+    expect(redactResult({ node: cyclicNode })).toEqual({
+      node: { region: "us-east-1", self: "***" },
+    });
+  });
+
   it("ad-hoc launch enforces all write gates and journals only confirmed live writes", async () => {
     const noConfirm = await runAgainstFakeAwx([
       "ad-hoc",
@@ -518,6 +577,21 @@ describe("ad-hoc domain (design.md §7.2)", () => {
     expect(readOnly.stdout).toContain("code: READ_ONLY_VIOLATION");
     expect(readOnly.requests.every((r) => r.method === "GET")).toBe(true);
     expect(readOnly.journalLines).toHaveLength(0);
+
+    // Per docs/design.md:329-336 and docs/safety.md:5-6,14, awx-axi has no --execute flag;
+    // passing --execute is rejected before any write.
+    const unknownExecute = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--credential",
+      "prod-ssh",
+      "--become",
+      "--execute",
+    ]);
+    expect(unknownExecute.exitCode).toBe(2);
+    expect(unknownExecute.requests).toHaveLength(0);
+    expect(unknownExecute.journalLines).toHaveLength(0);
 
     const confirmed = await runAgainstFakeAwx([
       "ad-hoc",

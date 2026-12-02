@@ -104,24 +104,28 @@ function redactExtraVars(text: string): string {
   return REDACTION;
 }
 
-export function redactValue(value: unknown, key = "", seen = new WeakSet<object>()): unknown {
+export function redactValue(value: unknown, key = "", ancestors = new WeakSet<object>()): unknown {
   if (typeof value === "string") {
     return key === "extra_vars" ? redactExtraVars(value) : redact(value);
   }
   if (value === null || typeof value !== "object") return value;
-  if (seen.has(value)) return REDACTION;
-  seen.add(value);
-  if (Array.isArray(value)) return value.map((entry) => redactValue(entry, key, seen));
-  const credential = "credential_type" in value;
-  const trusted = trustedFields.get(value);
-  const result = Object.fromEntries(Object.entries(value).map(([field, raw]) => {
-    if (trusted?.has(field)) return [field, raw];
-    if (!isSensitiveKey(field) && !(credential && field === "inputs")) return [field, redactValue(raw, field, seen)];
-    registerSecretValues(raw);
-    return [field, REDACTION];
-  }));
-  if (trusted) trustedFields.set(result, trusted);
-  return result;
+  if (ancestors.has(value)) return REDACTION;
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) return value.map((entry) => redactValue(entry, key, ancestors));
+    const credential = "credential_type" in value;
+    const trusted = trustedFields.get(value);
+    const result = Object.fromEntries(Object.entries(value).map(([field, raw]) => {
+      if (trusted?.has(field)) return [field, raw];
+      if (!isSensitiveKey(field) && !(credential && field === "inputs")) return [field, redactValue(raw, field, ancestors)];
+      registerSecretValues(raw);
+      return [field, REDACTION];
+    }));
+    if (trusted) trustedFields.set(result, trusted);
+    return result;
+  } finally {
+    ancestors.delete(value);
+  }
 }
 
 export function trustFields<T extends object>(value: T, fields: readonly string[]): T {
