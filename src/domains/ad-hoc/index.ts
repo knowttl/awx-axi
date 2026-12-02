@@ -5,6 +5,7 @@ import { pageBudget, PAGINATION_FLAGS, PAGINATION_HELP } from "../../core/pagina
 import { AxiError } from "axi-sdk-js";
 
 import { errorForResponse, validationError } from "../../core/errors.js";
+import { isLive, parseInteger } from "../../core/mutations.js";
 import { detailOutput, listOutput, rawRegion, type Row } from "../../core/output.js";
 import { pollUntilTerminal, succeeded } from "../../core/poll.js";
 import {
@@ -21,6 +22,7 @@ import {
 } from "../../core/registry.js";
 import { resolveId } from "../../core/resolve.js";
 import { parseTail, presentStdout } from "../../core/stdout.js";
+import { parseExtraVars } from "../template/index.js";
 
 const DEFAULT_LIST_LIMIT = 100;
 const EVENTS_LIMIT = 50;
@@ -240,24 +242,23 @@ function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
 
   if (credentialId !== undefined) payload.credential = credentialId;
   if (typeof input.flags.limit === "string") payload.limit = input.flags.limit;
-  if (typeof input.flags.verbosity === "string") payload.verbosity = Number(input.flags.verbosity);
   if (typeof input.flags["extra-vars"] === "string") {
-    try {
-      payload.extra_vars = JSON.parse(input.flags["extra-vars"]);
-    } catch {
-      payload.extra_vars = input.flags["extra-vars"];
-    }
+    payload.extra_vars = JSON.stringify(parseExtraVars(input.flags["extra-vars"]));
+  }
+  if (input.flags.become === true) payload.become_enabled = true;
+  if (typeof input.flags.verbosity === "string") {
+    payload.verbosity = parseInteger(input.flags.verbosity, "--verbosity", 0, 5);
+  }
+  if (typeof input.flags.forks === "string") {
+    payload.forks = parseInteger(input.flags.forks, "--forks", 0);
   }
 
-  const isLive = input.flags.confirm === true && input.flags["dry-run"] !== true;
-  if (!isLive) {
+  if (!isLive(input.flags)) {
     return detailOutput({
       label: "dry_run",
       fields: {
         action: "launch",
-        inventory: inventoryId,
-        module_name: moduleName,
-        module_args: moduleArgs,
+        ...payload,
         would_send: "POST ad_hoc_commands/",
       },
       help: ["Re-run with --confirm to launch"],
@@ -342,7 +343,7 @@ export const adHocDomain: Domain = defineDomain({
     "ad-hoc: inspect and launch ad hoc commands",
     "",
     "Subcommands:",
-    "  launch   [<inventory>] [--module-name <m>] [--module-args <a>] [--confirm] [--dry-run]",
+    "  launch   [<inventory>] [--inventory <id|name>] [--credential <id|name>] [--module-name <m>] [--module-args <a>] [--limit <h>] [--extra-vars '<json>'] [--become] [--verbosity <0-5>] [--forks <n>] [--wait] [--timeout <s>] [--confirm] [--dry-run]",
     "  list     [--search <s>] [--limit <n>]",
     "  show     <id>",
     "  events   <id> [--host <h>] [--task <t>] [--limit <n>]",
@@ -351,17 +352,19 @@ export const adHocDomain: Domain = defineDomain({
   subcommands: [
     {
       name: "launch",
-      help: "awx-axi ad-hoc launch [<inventory>] [--module-name <m>] [--module-args <a>] [--confirm] [--dry-run]",
+      help: "awx-axi ad-hoc launch [<inventory>] [--inventory <id|name>] [--credential <id|name>] [--module-name <m>] [--module-args <a>] [--limit <h>] [--extra-vars '<json>'] [--become] [--verbosity <0-5>] [--forks <n>] [--wait] [--timeout <s>] [--confirm] [--dry-run]",
       flags: [
         { name: "inventory", description: "inventory id or name", takesValue: true },
         { name: "module-name", description: "module name (e.g. command)", takesValue: true },
         { name: "module", description: "alias for module-name", takesValue: true },
         { name: "module-args", description: "module arguments", takesValue: true },
         { name: "args", description: "alias for module-args", takesValue: true },
-        { name: "credential", description: "credential id or name", takesValue: true },
+        { name: "credential", description: "machine credential id or name", takesValue: true },
         { name: "limit", description: "host limit", takesValue: true },
-        { name: "extra-vars", description: "extra vars JSON", takesValue: true },
+        { name: "extra-vars", description: "extra vars JSON object", takesValue: true },
+        { name: "become", description: "enable privilege escalation (become_enabled)", takesValue: false },
         { name: "verbosity", description: "verbosity level 0-5", takesValue: true },
+        { name: "forks", description: "parallel host forks (>= 0)", takesValue: true },
         { name: "wait", description: "wait for completion", takesValue: false },
         { name: "timeout", description: "wait timeout in seconds", takesValue: true },
         { name: "confirm", description: "confirm live execution", takesValue: false },
