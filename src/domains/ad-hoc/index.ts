@@ -201,10 +201,21 @@ function isPlainMapping(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function hasCycle(value: unknown, ancestors = new WeakSet<object>()): boolean {
+  if (value === null || typeof value !== "object") return false;
+  if (ancestors.has(value)) return true;
+  ancestors.add(value);
+  for (const child of Object.values(value)) {
+    if (hasCycle(child, ancestors)) return true;
+  }
+  ancestors.delete(value);
+  return false;
+}
+
 /**
  * Validate `--extra-vars` for `ad-hoc launch` and return the string AWX expects.
- * Inline JSON objects are normalized with `JSON.stringify`; YAML mappings are
- * preserved as YAML strings so existing callers keep working.
+ * Inline JSON objects are normalized with `JSON.stringify`; acyclic YAML
+ * mappings are preserved as YAML strings so existing callers keep working.
  */
 function parseAdHocExtraVars(raw: string): string {
   let jsonParsed = false;
@@ -224,23 +235,33 @@ function parseAdHocExtraVars(raw: string): string {
     ]);
   }
 
+  let yamlValue: unknown;
   try {
-    const yamlValue: unknown = parseYaml(raw, {
+    yamlValue = parseYaml(raw, {
       merge: true,
       uniqueKeys: false,
       logLevel: "error",
       maxAliasCount: -1,
     });
-    if (isPlainMapping(yamlValue)) {
-      return raw;
-    }
   } catch {
-    // translated below
+    throw validationError("--extra-vars must be a JSON object or YAML mapping", [
+      `Provide extra vars as a JSON object or YAML mapping, e.g. --extra-vars '{"env":"prod"}' or --extra-vars 'env: prod'`,
+    ]);
   }
 
-  throw validationError("--extra-vars must be a JSON object or YAML mapping", [
-    `Provide extra vars as a JSON object or YAML mapping, e.g. --extra-vars '{"env":"prod"}' or --extra-vars 'env: prod'`,
-  ]);
+  if (!isPlainMapping(yamlValue)) {
+    throw validationError("--extra-vars must be a JSON object or YAML mapping", [
+      `Provide extra vars as a JSON object or YAML mapping, e.g. --extra-vars '{"env":"prod"}' or --extra-vars 'env: prod'`,
+    ]);
+  }
+
+  if (hasCycle(yamlValue)) {
+    throw validationError("--extra-vars must not contain circular YAML aliases", [
+      `Remove self-referencing aliases from --extra-vars`,
+    ]);
+  }
+
+  return raw;
 }
 
 function* launchPlan(input: SubcommandInput): Plan<DomainResult> {

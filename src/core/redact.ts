@@ -33,11 +33,15 @@ export function registerSecret(secret: string): void {
 
 export function registerSecretValues(value: unknown): void {
   const pending = [value];
+  const seen = new WeakSet<object>();
   while (pending.length > 0) {
     const entry = pending.pop();
     if (typeof entry === "string") registerSecret(entry);
     else if (typeof entry === "number" || typeof entry === "boolean") registerSecret(String(entry));
-    else if (entry !== null && typeof entry === "object") pending.push(...Object.values(entry));
+    else if (entry !== null && typeof entry === "object" && !seen.has(entry)) {
+      seen.add(entry);
+      pending.push(...Object.values(entry));
+    }
   }
 }
 
@@ -79,9 +83,11 @@ export function isSensitiveKey(key: string): boolean {
   return SENSITIVE_KEY.test(key);
 }
 
-function hasSensitiveKey(value: unknown): boolean {
+function hasSensitiveKey(value: unknown, seen = new WeakSet<object>()): boolean {
   if (value === null || typeof value !== "object") return false;
-  return Object.entries(value).some(([key, entry]) => isSensitiveKey(key) || hasSensitiveKey(entry));
+  if (seen.has(value)) return false;
+  seen.add(value);
+  return Object.entries(value).some(([key, entry]) => isSensitiveKey(key) || hasSensitiveKey(entry, seen));
 }
 
 function redactExtraVars(text: string): string {
@@ -98,17 +104,19 @@ function redactExtraVars(text: string): string {
   return REDACTION;
 }
 
-export function redactValue(value: unknown, key = ""): unknown {
+export function redactValue(value: unknown, key = "", seen = new WeakSet<object>()): unknown {
   if (typeof value === "string") {
     return key === "extra_vars" ? redactExtraVars(value) : redact(value);
   }
-  if (Array.isArray(value)) return value.map((entry) => redactValue(entry, key));
   if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return REDACTION;
+  seen.add(value);
+  if (Array.isArray(value)) return value.map((entry) => redactValue(entry, key, seen));
   const credential = "credential_type" in value;
   const trusted = trustedFields.get(value);
   const result = Object.fromEntries(Object.entries(value).map(([field, raw]) => {
     if (trusted?.has(field)) return [field, raw];
-    if (!isSensitiveKey(field) && !(credential && field === "inputs")) return [field, redactValue(raw, field)];
+    if (!isSensitiveKey(field) && !(credential && field === "inputs")) return [field, redactValue(raw, field, seen)];
     registerSecretValues(raw);
     return [field, REDACTION];
   }));
@@ -123,9 +131,11 @@ export function trustFields<T extends object>(value: T, fields: readonly string[
 
 export function registerSensitiveValues(value: unknown): void {
   const pending = [value];
+  const seen = new WeakSet<object>();
   while (pending.length > 0) {
     const entry = pending.pop();
-    if (entry === null || typeof entry !== "object") continue;
+    if (entry === null || typeof entry !== "object" || seen.has(entry)) continue;
+    seen.add(entry);
     const credential = "credential_type" in entry;
     const trusted = trustedFields.get(entry);
     for (const [key, raw] of Object.entries(entry)) {

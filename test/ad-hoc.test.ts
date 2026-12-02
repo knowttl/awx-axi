@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { main } from "../src/cli.js";
+import { redactResult } from "../src/core/redact.js";
 import { HttpTransport } from "../src/core/transport.js";
 import { runCli } from "./support/run.js";
 
@@ -21,7 +22,7 @@ interface FakeRequest {
 async function runAgainstFakeAwx(
   argv: string[],
   env: Record<string, string | undefined> = {},
-): Promise<{ stdout: string; exitCode: number; requests: FakeRequest[] }> {
+): Promise<{ stdout: string; exitCode: number; requests: FakeRequest[]; journalLines: string[] }> {
   const knownCredentials = new Map<number, { id: number; name: string; kind: string }>([
     [101, { id: 101, name: "prod-ssh", kind: "ssh" }],
   ]);
@@ -142,8 +143,9 @@ async function runAgainstFakeAwx(
   };
 
   const tempDir = mkdtempSync(join(tmpdir(), "awx-adhoc-test-"));
+  const journalPath = join(tempDir, "writes.log");
   const effectiveEnv: Record<string, string | undefined> = {
-    AWX_AXI_WRITE_LOG: join(tempDir, "writes.log"),
+    AWX_AXI_WRITE_LOG: journalPath,
     ...env,
   };
 
@@ -172,10 +174,14 @@ async function runAgainstFakeAwx(
       createBasicAuthTransport: () => transport,
       sleep: () => Promise.resolve(),
     });
+    const journalLines = existsSync(journalPath)
+      ? readFileSync(journalPath, "utf8").trim().split("\n").filter((line) => line.length > 0)
+      : [];
     return {
       stdout: chunks.join(""),
       exitCode: Number(process.exitCode ?? 0),
       requests,
+      journalLines,
     };
   } finally {
     process.exitCode = previousExitCode;
@@ -450,6 +456,82 @@ describe("ad-hoc domain (design.md §7.2)", () => {
     expect(preview.stdout).toContain("extra_vars: ***");
     expect(preview.stdout).not.toContain("hunter2-secret-value");
     expect(preview.requests.every((r) => r.method === "GET")).toBe(true);
+    expect(preview.journalLines).toHaveLength(0);
+  });
+
+  it("ad-hoc launch rejects circular YAML --extra-vars without overflowing and redactResult tolerates cyclic YAML", async () => {
+    const cyclic = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--credential",
+      "prod-ssh",
+      "--extra-vars",
+      "node: &node {child: *node}",
+    ]);
+
+    expect(cyclic.exitCode).toBe(2);
+    expect(cyclic.stdout).toContain("code: VALIDATION_ERROR");
+    expect(cyclic.stdout).toContain("circular YAML aliases");
+    expect(cyclic.requests).toHaveLength(0);
+
+    const redacted = redactResult({
+      dry_run: { extra_vars: "node: &node {child: *node, password: hunter2-secret-value}" },
+    });
+    expect(redacted).toEqual({ dry_run: { extra_vars: "***" } });
+  });
+
+  it("ad-hoc launch enforces all write gates and journals only confirmed live writes", async () => {
+    const noConfirm = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--credential",
+      "prod-ssh",
+      "--become",
+    ]);
+    expect(noConfirm.exitCode).toBe(0);
+    expect(noConfirm.stdout).toContain("dry_run:");
+    expect(noConfirm.requests.every((r) => r.method === "GET")).toBe(true);
+    expect(noConfirm.journalLines).toHaveLength(0);
+
+    const dryRunOverride = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--credential",
+      "prod-ssh",
+      "--become",
+      "--confirm",
+      "--dry-run",
+    ]);
+    expect(dryRunOverride.exitCode).toBe(0);
+    expect(dryRunOverride.stdout).toContain("dry_run:");
+    expect(dryRunOverride.requests.every((r) => r.method === "GET")).toBe(true);
+    expect(dryRunOverride.journalLines).toHaveLength(0);
+
+    const readOnly = await runAgainstFakeAwx(
+      ["ad-hoc", "launch", "5", "--credential", "prod-ssh", "--become", "--confirm"],
+      { AWX_AXI_READ_ONLY: "1" },
+    );
+    expect(readOnly.exitCode).toBe(1);
+    expect(readOnly.stdout).toContain("code: READ_ONLY_VIOLATION");
+    expect(readOnly.requests.every((r) => r.method === "GET")).toBe(true);
+    expect(readOnly.journalLines).toHaveLength(0);
+
+    const confirmed = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--credential",
+      "prod-ssh",
+      "--become",
+      "--confirm",
+    ]);
+    expect(confirmed.exitCode).toBe(0);
+    expect(confirmed.requests.some((r) => r.method === "POST")).toBe(true);
+    expect(confirmed.journalLines).toHaveLength(1);
+    expect(JSON.parse(confirmed.journalLines[0] as string)).toMatchObject({ method: "POST", status: 201 });
   });
 
   it("ad-hoc launch verifies numeric credential ID and fails before any write when missing", async () => {
