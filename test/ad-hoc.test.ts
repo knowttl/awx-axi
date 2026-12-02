@@ -368,6 +368,90 @@ describe("ad-hoc domain (design.md §7.2)", () => {
     ]);
   });
 
+  it("ad-hoc launch serializes inline JSON --extra-vars as a string at the AWX boundary using base-recognized flags", async () => {
+    const run = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--credential",
+      "prod-ssh",
+      "--module-name",
+      "win_service",
+      "--module-args",
+      "name=Spooler",
+      "--limit",
+      "web-01",
+      "--extra-vars",
+      '{"env":"prod"}',
+      "--confirm",
+    ]);
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain("id: 403");
+    expect(run.requests).toEqual([
+      {
+        method: "GET",
+        url: "/api/v2/credentials/?name=prod-ssh",
+        body: undefined,
+      },
+      {
+        method: "POST",
+        url: "/api/v2/ad_hoc_commands/",
+        body: {
+          inventory: 5,
+          credential: 101,
+          module_name: "win_service",
+          module_args: "name=Spooler",
+          limit: "web-01",
+          extra_vars: '{"env":"prod"}',
+        },
+      },
+    ]);
+  });
+
+  it("ad-hoc launch preserves YAML mapping --extra-vars strings and redacts sensitive keys in preview", async () => {
+    const live = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--credential",
+      "prod-ssh",
+      "--module-name",
+      "ping",
+      "--extra-vars",
+      "env: prod\nretries: 2",
+      "--confirm",
+    ]);
+
+    expect(live.exitCode).toBe(0);
+    expect(live.requests[1]).toEqual({
+      method: "POST",
+      url: "/api/v2/ad_hoc_commands/",
+      body: {
+        inventory: 5,
+        credential: 101,
+        module_name: "ping",
+        module_args: "",
+        extra_vars: "env: prod\nretries: 2",
+      },
+    });
+
+    const preview = await runAgainstFakeAwx([
+      "ad-hoc",
+      "launch",
+      "5",
+      "--credential",
+      "prod-ssh",
+      "--extra-vars",
+      "env: prod\ndb_password: hunter2-secret-value",
+    ]);
+
+    expect(preview.exitCode).toBe(0);
+    expect(preview.stdout).toContain("extra_vars: ***");
+    expect(preview.stdout).not.toContain("hunter2-secret-value");
+    expect(preview.requests.every((r) => r.method === "GET")).toBe(true);
+  });
+
   it("ad-hoc launch verifies numeric credential ID and fails before any write when missing", async () => {
     const missing = await runAgainstFakeAwx([
       "ad-hoc",

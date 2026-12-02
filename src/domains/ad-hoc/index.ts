@@ -3,6 +3,7 @@
  */
 import { pageBudget, PAGINATION_FLAGS, PAGINATION_HELP } from "../../core/paginate.js";
 import { AxiError } from "axi-sdk-js";
+import { parse as parseYaml } from "yaml";
 
 import { errorForResponse, validationError } from "../../core/errors.js";
 import { isLive, parseInteger } from "../../core/mutations.js";
@@ -22,7 +23,6 @@ import {
 } from "../../core/registry.js";
 import { resolveId } from "../../core/resolve.js";
 import { parseTail, presentStdout } from "../../core/stdout.js";
-import { parseExtraVars } from "../template/index.js";
 
 const DEFAULT_LIST_LIMIT = 100;
 const EVENTS_LIMIT = 50;
@@ -197,6 +197,52 @@ function* stdoutPlan(input: SubcommandInput): Plan<DomainResult> {
   });
 }
 
+function isPlainMapping(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Validate `--extra-vars` for `ad-hoc launch` and return the string AWX expects.
+ * Inline JSON objects are normalized with `JSON.stringify`; YAML mappings are
+ * preserved as YAML strings so existing callers keep working.
+ */
+function parseAdHocExtraVars(raw: string): string {
+  let jsonParsed = false;
+  let jsonValue: unknown;
+  try {
+    jsonValue = JSON.parse(raw);
+    jsonParsed = true;
+  } catch {
+    // try YAML mapping below
+  }
+  if (jsonParsed) {
+    if (isPlainMapping(jsonValue)) {
+      return JSON.stringify(jsonValue);
+    }
+    throw validationError("--extra-vars must be a JSON object or YAML mapping", [
+      `Provide extra vars as a JSON object or YAML mapping, e.g. --extra-vars '{"env":"prod"}' or --extra-vars 'env: prod'`,
+    ]);
+  }
+
+  try {
+    const yamlValue: unknown = parseYaml(raw, {
+      merge: true,
+      uniqueKeys: false,
+      logLevel: "error",
+      maxAliasCount: -1,
+    });
+    if (isPlainMapping(yamlValue)) {
+      return raw;
+    }
+  } catch {
+    // translated below
+  }
+
+  throw validationError("--extra-vars must be a JSON object or YAML mapping", [
+    `Provide extra vars as a JSON object or YAML mapping, e.g. --extra-vars '{"env":"prod"}' or --extra-vars 'env: prod'`,
+  ]);
+}
+
 function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
   const invArg = input.args[0] ?? (typeof input.flags.inventory === "string" ? input.flags.inventory : undefined);
   if (invArg === undefined || invArg === "") {
@@ -207,7 +253,7 @@ function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
 
   const extraVars =
     typeof input.flags["extra-vars"] === "string"
-      ? JSON.stringify(parseExtraVars(input.flags["extra-vars"]))
+      ? parseAdHocExtraVars(input.flags["extra-vars"])
       : undefined;
   const verbosity =
     typeof input.flags.verbosity === "string"
@@ -375,7 +421,7 @@ export const adHocDomain: Domain = defineDomain({
         { name: "args", description: "alias for module-args", takesValue: true },
         { name: "credential", description: "machine credential id or name", takesValue: true },
         { name: "limit", description: "host limit", takesValue: true },
-        { name: "extra-vars", description: "extra vars JSON object", takesValue: true },
+        { name: "extra-vars", description: "extra vars JSON/YAML mapping", takesValue: true },
         { name: "become", description: "enable privilege escalation (become_enabled)", takesValue: false },
         { name: "verbosity", description: "verbosity level 0-5", takesValue: true },
         { name: "forks", description: "parallel host forks (>= 0)", takesValue: true },
