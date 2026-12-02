@@ -101,6 +101,36 @@ describe("planSelectiveRun", () => {
     expect(plan.runBuild).toBe(true);
   });
 
+  it("includes dist-executing setup and package tests when src/commands/setup.ts changes", () => {
+    const plan = planSelectiveRun(["src/commands/setup.ts"], {
+      fileExists: alwaysExists,
+      distReady: true,
+    });
+    expect(plan.mode).toBe("selective");
+    expect(plan.relatedTargets).toEqual([
+      "src/commands/setup.ts",
+      "test/package.test.ts",
+      "test/setup.test.ts",
+    ]);
+    expect(plan.runBuild).toBe(true);
+  });
+
+  it("falls back to full suite for .github/ config and workflow files", () => {
+    const workflowPlan = planSelectiveRun([".github/workflows/release-please.yml"], {
+      fileExists: alwaysExists,
+      distReady: true,
+    });
+    expect(workflowPlan.mode).toBe("full");
+    expect(workflowPlan.reasons).toEqual(["unmapped file: .github/workflows/release-please.yml"]);
+
+    const scriptPlan = planSelectiveRun([".github/scripts/build.sh"], {
+      fileExists: alwaysExists,
+      distReady: true,
+    });
+    expect(scriptPlan.mode).toBe("full");
+    expect(scriptPlan.reasons).toEqual(["unmapped file: .github/scripts/build.sh"]);
+  });
+
   it("rebuilds dist when a dist-executing test is edited on its own even if dist already exists", () => {
     for (const distTest of DIST_DEPENDENT_TESTS) {
       const plan = planSelectiveRun([distTest], {

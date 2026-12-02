@@ -40,7 +40,6 @@ export const DOCS_ONLY_EXACT: readonly string[] = [
 
 export const DOCS_ONLY_PREFIXES: readonly string[] = [
   "docs/",
-  ".github/",
 ];
 
 export const NON_IMPORT_DEPENDENCIES: Readonly<Record<string, readonly string[]>> = {
@@ -48,6 +47,7 @@ export const NON_IMPORT_DEPENDENCIES: Readonly<Record<string, readonly string[]>
   "skills/awx-axi/SKILL.md": ["test/skill.test.ts"],
   ".agents/skills/axi/SKILL.md": ["test/skill.test.ts"],
   "src/commands/auth.ts": ["test/state-concurrency.test.ts"],
+  "src/commands/setup.ts": ["test/setup.test.ts", "test/package.test.ts"],
 };
 
 export const DIST_DEPENDENT_TESTS: readonly string[] = [
