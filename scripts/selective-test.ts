@@ -21,6 +21,7 @@ export const FULL_SUITE_PREFIXES: readonly string[] = [
   "src/core/",
   "test/support/",
   "test/fixtures/",
+  "test/contracts/",
   "scripts/",
 ];
 
@@ -42,151 +43,24 @@ export const DOCS_ONLY_PREFIXES: readonly string[] = [
   ".github/",
 ];
 
-export const EXACT_FILE_TESTS: Readonly<Record<string, readonly string[]>> = {
+export const NON_IMPORT_DEPENDENCIES: Readonly<Record<string, readonly string[]>> = {
   "docs/agent-guide.md": ["test/agent-guide.test.ts"],
-  "src/skill.ts": ["test/skill.test.ts"],
   "skills/awx-axi/SKILL.md": ["test/skill.test.ts"],
   ".agents/skills/axi/SKILL.md": ["test/skill.test.ts"],
-  "src/commands/auth.ts": ["test/auth.test.ts", "test/state-concurrency.test.ts"],
-  "src/commands/home.ts": ["test/home.test.ts"],
-  "src/commands/setup.ts": ["test/setup.test.ts", "test/package.test.ts"],
+  "src/commands/auth.ts": ["test/state-concurrency.test.ts"],
 };
 
-export const DOMAIN_TESTS: Readonly<Record<string, readonly string[]>> = {
-  "activity-stream": [
-    "test/activity-stream.test.ts",
-    "test/pagination-directory.test.ts",
-    "test/agent-guide.test.ts",
-  ],
-  "ad-hoc": [
-    "test/ad-hoc.test.ts",
-    "test/automation-pagination.test.ts",
-    "test/pagination-consumers.test.ts",
-  ],
-  api: [
-    "test/api.test.ts",
-    "test/redaction-choke.test.ts",
-  ],
-  approval: [
-    "test/approval.test.ts",
-    "test/pagination-budget.test.ts",
-  ],
-  credential: [
-    "test/credential.test.ts",
-    "test/pagination-directory.test.ts",
-    "test/redaction-choke.test.ts",
-  ],
-  "execution-environment": [
-    "test/execution-environment.test.ts",
-    "test/automation-pagination.test.ts",
-    "test/pagination-consumers.test.ts",
-    "test/write-management.test.ts",
-  ],
-  group: [
-    "test/group.test.ts",
-    "test/pagination-consumers.test.ts",
-    "test/pagination-directory.test.ts",
-    "test/agent-guide.test.ts",
-  ],
-  host: [
-    "test/host.test.ts",
-    "test/host-inspect.test.ts",
-    "test/pagination-consumers.test.ts",
-    "test/pagination-directory.test.ts",
-    "test/agent-guide.test.ts",
-  ],
-  inventory: [
-    "test/inventory.test.ts",
-    "test/pagination-directory.test.ts",
-    "test/write-management.test.ts",
-    "test/agent-guide.test.ts",
-  ],
-  "inventory-source": [
-    "test/inventory-source.test.ts",
-    "test/automation-pagination.test.ts",
-    "test/pagination-consumers.test.ts",
-  ],
-  job: [
-    "test/job.test.ts",
-    "test/job-stdout.test.ts",
-    "test/pagination-budget.test.ts",
-    "test/agent-guide.test.ts",
-  ],
-  notification: [
-    "test/notification.test.ts",
-    "test/pagination-directory.test.ts",
-  ],
-  "notification-template": [
-    "test/notification-template.test.ts",
-    "test/pagination-directory.test.ts",
-    "test/write-management.test.ts",
-  ],
-  organization: [
-    "test/organization.test.ts",
-    "test/pagination-directory.test.ts",
-    "test/write-management.test.ts",
-  ],
-  project: [
-    "test/project.test.ts",
-    "test/automation-pagination.test.ts",
-    "test/write-management.test.ts",
-  ],
-  role: [
-    "test/role.test.ts",
-    "test/pagination-directory.test.ts",
-  ],
-  schedule: [
-    "test/schedule.test.ts",
-    "test/automation-pagination.test.ts",
-    "test/pagination-consumers.test.ts",
-    "test/write-management.test.ts",
-  ],
-  "system-job": [
-    "test/system-job.test.ts",
-    "test/automation-pagination.test.ts",
-    "test/pagination-consumers.test.ts",
-    "test/write-management.test.ts",
-  ],
-  "system-job-template": [
-    "test/system-job-template.test.ts",
-    "test/automation-pagination.test.ts",
-    "test/pagination-consumers.test.ts",
-    "test/write-management.test.ts",
-  ],
-  team: [
-    "test/team.test.ts",
-    "test/pagination-consumers.test.ts",
-    "test/pagination-directory.test.ts",
-    "test/write-management.test.ts",
-    "test/redaction-choke.test.ts",
-  ],
-  template: [
-    "test/template.test.ts",
-    "test/automation-pagination.test.ts",
-    "test/write-management.test.ts",
-    "test/write-safety.test.ts",
-  ],
-  user: [
-    "test/user.test.ts",
-    "test/pagination-directory.test.ts",
-    "test/write-management.test.ts",
-    "test/redaction-choke.test.ts",
-  ],
-  workflow: [
-    "test/workflow.test.ts",
-    "test/workflow-template-nodes.test.ts",
-    "test/write-management.test.ts",
-    "test/agent-guide.test.ts",
-  ],
-};
+export const DIST_DEPENDENT_TESTS: readonly string[] = [
+  "test/package.test.ts",
+  "test/setup.test.ts",
+];
 
 export interface SelectivePlan {
   readonly mode: "none" | "docs-only" | "selective" | "full";
   readonly changedFiles: readonly string[];
-  readonly tests: readonly string[];
+  readonly relatedTargets: readonly string[];
   readonly reasons: readonly string[];
   readonly runBuild: boolean;
-  readonly runOutputCheck: boolean;
   readonly runTypecheck: boolean;
   readonly runLint: boolean;
 }
@@ -210,7 +84,7 @@ function isFullSuiteTrigger(file: string): boolean {
 }
 
 function isDocsOnlyFile(file: string): boolean {
-  if (file in EXACT_FILE_TESTS) return false;
+  if (file in NON_IMPORT_DEPENDENCIES) return false;
   if (DOCS_ONLY_EXACT.includes(file)) return true;
   return DOCS_ONLY_PREFIXES.some((prefix) => file.startsWith(prefix));
 }
@@ -227,17 +101,16 @@ export function planSelectiveRun(
     return {
       mode: "none",
       changedFiles,
-      tests: [],
+      relatedTargets: [],
       reasons: ["no changed files"],
       runBuild: false,
-      runOutputCheck: false,
       runTypecheck: false,
       runLint: false,
     };
   }
 
   const fallbackReasons: string[] = [];
-  const selectedTests = new Set<string>();
+  const relatedTargets = new Set<string>();
   let hasNonDoc = false;
   let hasCode = false;
   let hasSrc = false;
@@ -258,35 +131,32 @@ export function planSelectiveRun(
 
     hasNonDoc = true;
 
-    const exact = EXACT_FILE_TESTS[file];
-    if (exact !== undefined) {
-      for (const testFile of exact) selectedTests.add(testFile);
-      continue;
-    }
-
-    if (file.startsWith("src/domains/")) {
-      const domain = file.slice("src/domains/".length).split("/")[0] ?? "";
-      const domainTests = DOMAIN_TESTS[domain];
-      if (domainTests !== undefined) {
-        for (const testFile of domainTests) selectedTests.add(testFile);
+    const extraTests = NON_IMPORT_DEPENDENCIES[file];
+    if (extraTests !== undefined) {
+      for (const testFile of extraTests) {
+        if (fileExists(testFile)) relatedTargets.add(testFile);
+      }
+      if (!file.startsWith("src/")) {
         continue;
       }
-      fallbackReasons.push(`unmapped domain: ${file}`);
-      continue;
     }
 
-    if (file.startsWith("test/contracts/")) {
-      selectedTests.add("test/response-diagnostics-contract.test.ts");
+    if (file.startsWith("src/")) {
+      if (!fileExists(file)) {
+        fallbackReasons.push(`deleted source file: ${file}`);
+        continue;
+      }
+      relatedTargets.add(file);
       continue;
     }
 
     if (file.startsWith("test/live/")) {
-      selectedTests.add("test/live-gate.test.ts");
+      if (fileExists("test/live-gate.test.ts")) relatedTargets.add("test/live-gate.test.ts");
       continue;
     }
 
     if (/^test\/[^/]+\.test\.ts$/.test(file)) {
-      if (fileExists(file)) selectedTests.add(file);
+      if (fileExists(file)) relatedTargets.add(file);
       continue;
     }
 
@@ -297,10 +167,9 @@ export function planSelectiveRun(
     return {
       mode: "docs-only",
       changedFiles,
-      tests: [],
+      relatedTargets: [],
       reasons: ["docs-only diff"],
       runBuild: false,
-      runOutputCheck: false,
       runTypecheck: false,
       runLint: false,
     };
@@ -310,29 +179,26 @@ export function planSelectiveRun(
     return {
       mode: "full",
       changedFiles,
-      tests: [],
+      relatedTargets: [],
       reasons: fallbackReasons,
       runBuild: true,
-      runOutputCheck: false,
       runTypecheck: true,
       runLint: true,
     };
   }
 
-  const tests = [...selectedTests].filter((testFile) => fileExists(testFile)).sort();
-  const needsDistForTests = hasSrc && (tests.includes("test/package.test.ts") || tests.includes("test/setup.test.ts"));
+  const targets = [...relatedTargets].sort();
+  const hasDistTest = targets.some((target) => DIST_DEPENDENT_TESTS.includes(target));
   const runTypecheck = hasCode;
   const runLint = hasCode;
-  const runBuild = needsDistForTests || (runTypecheck && !distReady);
-  const runOutputCheck = hasSrc && !runBuild;
+  const runBuild = hasSrc || hasDistTest || (runTypecheck && !distReady);
 
   return {
     mode: "selective",
     changedFiles,
-    tests,
+    relatedTargets: targets,
     reasons: [],
     runBuild,
-    runOutputCheck,
     runTypecheck,
     runLint,
   };
@@ -358,7 +224,7 @@ export function detectChangedFiles(
     return { ok: false, reason: `base ref ${baseRef} unavailable` };
   }
 
-  const tracked = gitNulList(["diff", "--name-only", "-z", mergeBase], cwd);
+  const tracked = gitNulList(["diff", "--name-only", "--no-renames", "-z", mergeBase], cwd);
   const untracked = gitNulList(["ls-files", "--others", "--exclude-standard", "-z"], cwd);
   return { ok: true, files: [...new Set([...tracked, ...untracked])].sort() };
 }
@@ -397,10 +263,9 @@ export function main(argv: readonly string[] = process.argv.slice(2), cwd: strin
     : {
         mode: "full",
         changedFiles: [],
-        tests: [],
+        relatedTargets: [],
         reasons: [detected.reason],
         runBuild: true,
-        runOutputCheck: false,
         runTypecheck: true,
         runLint: true,
       };
@@ -432,14 +297,17 @@ export function main(argv: readonly string[] = process.argv.slice(2), cwd: strin
   }
 
   process.stdout.write(
-    `selective-test: running ${plan.tests.length} test file(s) for ${plan.changedFiles.length} changed file(s): ${plan.tests.join(", ")}\n`,
+    `selective-test: running related tests for ${plan.relatedTargets.length} target(s): ${plan.relatedTargets.join(", ")}\n`,
   );
   if (plan.runBuild) runStep("npm", ["run", "build"], cwd);
-  if (plan.runOutputCheck) runStep(process.execPath, ["scripts/check-output.mjs"], cwd);
   if (plan.runTypecheck) runStep("npm", ["run", "typecheck"], cwd);
   if (plan.runLint) runStep("npm", ["run", "lint"], cwd);
-  if (plan.tests.length > 0) {
-    runStep("npx", ["--no-install", "vitest", "run", ...plan.tests], cwd);
+  if (plan.relatedTargets.length > 0) {
+    runStep(
+      "npx",
+      ["--no-install", "vitest", "related", ...plan.relatedTargets, "--run", "--exclude", "test/live/**"],
+      cwd,
+    );
   }
 }
 

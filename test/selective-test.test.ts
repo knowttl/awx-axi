@@ -1,15 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
-  DOMAIN_TESTS,
-  EXACT_FILE_TESTS,
+  DIST_DEPENDENT_TESTS,
   FULL_SUITE_EXACT,
   FULL_SUITE_PREFIXES,
+  NON_IMPORT_DEPENDENCIES,
   detectChangedFiles,
   planSelectiveRun,
 } from "../scripts/selective-test.js";
@@ -37,10 +37,9 @@ describe("planSelectiveRun", () => {
     expect(plan).toEqual({
       mode: "none",
       changedFiles: [],
-      tests: [],
+      relatedTargets: [],
       reasons: ["no changed files"],
       runBuild: false,
-      runOutputCheck: false,
       runTypecheck: false,
       runLint: false,
     });
@@ -52,100 +51,101 @@ describe("planSelectiveRun", () => {
       distReady: true,
     });
     expect(plan.mode).toBe("docs-only");
-    expect(plan.tests).toEqual([]);
+    expect(plan.relatedTargets).toEqual([]);
     expect(plan.runBuild).toBe(false);
-    expect(plan.runOutputCheck).toBe(false);
     expect(plan.runTypecheck).toBe(false);
     expect(plan.runLint).toBe(false);
   });
 
-  it("still runs agent-guide test when docs/agent-guide.md changes", () => {
-    const plan = planSelectiveRun(["docs/agent-guide.md"], {
+  it("adds non-import test targets for docs/agent-guide.md and generated skill files", () => {
+    const guidePlan = planSelectiveRun(["docs/agent-guide.md"], {
       fileExists: alwaysExists,
       distReady: true,
     });
-    expect(plan.mode).toBe("selective");
-    expect(plan.tests).toEqual(["test/agent-guide.test.ts"]);
-    expect(plan.runTypecheck).toBe(false);
-    expect(plan.runLint).toBe(false);
-  });
+    expect(guidePlan.mode).toBe("selective");
+    expect(guidePlan.relatedTargets).toEqual(["test/agent-guide.test.ts"]);
+    expect(guidePlan.runBuild).toBe(false);
+    expect(guidePlan.runTypecheck).toBe(false);
+    expect(guidePlan.runLint).toBe(false);
 
-  it("still runs skill test when generated skill markdown changes", () => {
-    const plan = planSelectiveRun(["skills/awx-axi/SKILL.md", ".agents/skills/axi/SKILL.md"], {
+    const skillPlan = planSelectiveRun(["skills/awx-axi/SKILL.md", ".agents/skills/axi/SKILL.md"], {
       fileExists: alwaysExists,
       distReady: true,
     });
-    expect(plan.mode).toBe("selective");
-    expect(plan.tests).toEqual(["test/skill.test.ts"]);
-    expect(plan.runTypecheck).toBe(false);
-    expect(plan.runLint).toBe(false);
+    expect(skillPlan.mode).toBe("selective");
+    expect(skillPlan.relatedTargets).toEqual(["test/skill.test.ts"]);
+    expect(skillPlan.runBuild).toBe(false);
+    expect(skillPlan.runTypecheck).toBe(false);
+    expect(skillPlan.runLint).toBe(false);
   });
 
-  it("selects only related tests for a leaf domain file", () => {
+  it("passes changed source files to runner dependency selection and rebuilds dist", () => {
     const plan = planSelectiveRun(["src/domains/approval/index.ts"], {
       fileExists: alwaysExists,
       distReady: true,
     });
     expect(plan.mode).toBe("selective");
-    expect(plan.tests).toEqual(["test/approval.test.ts", "test/pagination-budget.test.ts"]);
-    expect(plan.runBuild).toBe(false);
-    expect(plan.runOutputCheck).toBe(true);
+    expect(plan.relatedTargets).toEqual(["src/domains/approval/index.ts"]);
+    expect(plan.runBuild).toBe(true);
     expect(plan.runTypecheck).toBe(true);
     expect(plan.runLint).toBe(true);
   });
 
-  it("builds dist before typecheck when dist/cli.js is missing", () => {
-    const plan = planSelectiveRun(["src/domains/approval/index.ts"], {
-      fileExists: alwaysExists,
-      distReady: false,
-    });
-    expect(plan.mode).toBe("selective");
-    expect(plan.runBuild).toBe(true);
-    expect(plan.runOutputCheck).toBe(false);
-  });
-
-  it("builds dist when src/commands/setup.ts changes because package and setup tests execute dist", () => {
-    const plan = planSelectiveRun(["src/commands/setup.ts"], {
-      fileExists: alwaysExists,
-      distReady: true,
-    });
-    expect(plan.mode).toBe("selective");
-    expect(plan.tests).toEqual(["test/package.test.ts", "test/setup.test.ts"]);
-    expect(plan.runBuild).toBe(true);
-    expect(plan.runOutputCheck).toBe(false);
-  });
-
-  it("runs state concurrency tests when src/commands/auth.ts changes", () => {
+  it("passes both src/commands/auth.ts and its dynamic state-concurrency test to related selection", () => {
     const plan = planSelectiveRun(["src/commands/auth.ts"], {
       fileExists: alwaysExists,
       distReady: true,
     });
     expect(plan.mode).toBe("selective");
-    expect(plan.tests).toEqual(["test/auth.test.ts", "test/state-concurrency.test.ts"]);
+    expect(plan.relatedTargets).toEqual(["src/commands/auth.ts", "test/state-concurrency.test.ts"]);
+    expect(plan.runBuild).toBe(true);
   });
 
-  it("selects a directly edited unit test file and runs typecheck and lint", () => {
+  it("rebuilds dist when a dist-executing test is edited on its own even if dist already exists", () => {
+    for (const distTest of DIST_DEPENDENT_TESTS) {
+      const plan = planSelectiveRun([distTest], {
+        fileExists: alwaysExists,
+        distReady: true,
+      });
+      expect(plan.mode).toBe("selective");
+      expect(plan.relatedTargets).toEqual([distTest]);
+      expect(plan.runBuild).toBe(true);
+      expect(plan.runTypecheck).toBe(true);
+      expect(plan.runLint).toBe(true);
+    }
+  });
+
+  it("skips build when editing a non-dist unit test and dist is already built", () => {
     const plan = planSelectiveRun(["test/approval.test.ts"], {
       fileExists: alwaysExists,
       distReady: true,
     });
     expect(plan.mode).toBe("selective");
-    expect(plan.tests).toEqual(["test/approval.test.ts"]);
+    expect(plan.relatedTargets).toEqual(["test/approval.test.ts"]);
     expect(plan.runBuild).toBe(false);
-    expect(plan.runOutputCheck).toBe(false);
     expect(plan.runTypecheck).toBe(true);
     expect(plan.runLint).toBe(true);
   });
 
-  it("runs contract tests when test/contracts vectors change", () => {
+  it("builds dist before typecheck when dist/cli.js is missing", () => {
+    const plan = planSelectiveRun(["test/approval.test.ts"], {
+      fileExists: alwaysExists,
+      distReady: false,
+    });
+    expect(plan.mode).toBe("selective");
+    expect(plan.runBuild).toBe(true);
+  });
+
+  it("falls back to full suite when test/contracts/ fixture vectors change", () => {
     const plan = planSelectiveRun(["test/contracts/response-diagnostics-vectors.json"], {
       fileExists: alwaysExists,
       distReady: true,
     });
-    expect(plan.mode).toBe("selective");
-    expect(plan.tests).toEqual(["test/response-diagnostics-contract.test.ts"]);
-    expect(plan.runTypecheck).toBe(false);
-    expect(plan.runLint).toBe(false);
+    expect(plan.mode).toBe("full");
+    expect(plan.reasons).toEqual(["shared file: test/contracts/response-diagnostics-vectors.json"]);
+    expect(plan.runBuild).toBe(true);
+    expect(plan.runTypecheck).toBe(true);
+    expect(plan.runLint).toBe(true);
   });
 
   it.each(FULL_SUITE_EXACT)("falls back to full suite when shared exact file %s changes", (file) => {
@@ -173,43 +173,30 @@ describe("planSelectiveRun", () => {
     expect(plan.reasons).toEqual(["shared file: src/core/transport.ts"]);
   });
 
-  it("fails closed to full suite for unmapped files and unmapped domains", () => {
+  it("fails closed to full suite for unmapped files and deleted source files", () => {
     const unknownRoot = planSelectiveRun(["vitest.config.ts"], { fileExists: alwaysExists, distReady: true });
     expect(unknownRoot.mode).toBe("full");
     expect(unknownRoot.reasons).toEqual(["unmapped file: vitest.config.ts"]);
 
-    const unknownDomain = planSelectiveRun(["src/domains/new-domain/index.ts"], {
-      fileExists: alwaysExists,
+    const deletedSrc = planSelectiveRun(["src/domains/approval/index.ts"], {
+      fileExists: () => false,
       distReady: true,
     });
-    expect(unknownDomain.mode).toBe("full");
-    expect(unknownDomain.reasons).toEqual(["unmapped domain: src/domains/new-domain/index.ts"]);
+    expect(deletedSrc.mode).toBe("full");
+    expect(deletedSrc.reasons).toEqual(["deleted source file: src/domains/approval/index.ts"]);
   });
 });
 
 describe("repository mapping invariants", () => {
-  it("maps every domain directory under src/domains/ to existing test files", () => {
-    const diskDomains = readdirSync(join(repoRoot, "src/domains"), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort();
-
-    expect(Object.keys(DOMAIN_TESTS).sort()).toEqual(diskDomains);
-
-    for (const [domain, tests] of Object.entries(DOMAIN_TESTS)) {
-      expect(tests.length, `domain ${domain} must map to at least one test`).toBeGreaterThan(0);
-      for (const testFile of tests) {
-        expect(existsSync(join(repoRoot, testFile)), `${testFile} mapped from ${domain} must exist`).toBe(true);
-      }
-    }
-  });
-
-  it("maps every EXACT_FILE_TESTS entry to existing source and test files", () => {
-    for (const [sourceFile, tests] of Object.entries(EXACT_FILE_TESTS)) {
+  it("maps every NON_IMPORT_DEPENDENCIES entry and DIST_DEPENDENT_TESTS entry to existing files", () => {
+    for (const [sourceFile, tests] of Object.entries(NON_IMPORT_DEPENDENCIES)) {
       expect(existsSync(join(repoRoot, sourceFile)), `${sourceFile} must exist`).toBe(true);
       for (const testFile of tests) {
         expect(existsSync(join(repoRoot, testFile)), `${testFile} mapped from ${sourceFile} must exist`).toBe(true);
       }
+    }
+    for (const testFile of DIST_DEPENDENT_TESTS) {
+      expect(existsSync(join(repoRoot, testFile)), `${testFile} must exist`).toBe(true);
     }
   });
 });
@@ -243,6 +230,37 @@ describe("detectChangedFiles", () => {
         ok: false,
         reason: "base ref origin/does-not-exist unavailable",
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("disables rename detection so moving a file from scripts/ to docs/ triggers full-suite fallback", () => {
+    const dir = mkdtempSync(join(tmpdir(), "awx-axi-selective-rename-"));
+    try {
+      git(dir, "init", "-b", "main");
+      mkdirSync(join(dir, "scripts"), { recursive: true });
+      mkdirSync(join(dir, "docs"), { recursive: true });
+      writeFileSync(join(dir, "scripts/check-output.mjs"), "export const ok = true;\n");
+      git(dir, "add", ".");
+      git(dir, "commit", "-m", "init");
+
+      git(dir, "checkout", "-b", "move-script");
+      git(dir, "mv", "scripts/check-output.mjs", "docs/check-output.md");
+      git(dir, "commit", "-m", "move script into docs");
+
+      const detected = detectChangedFiles("main", dir);
+      expect(detected).toEqual({
+        ok: true,
+        files: ["docs/check-output.md", "scripts/check-output.mjs"],
+      });
+
+      const plan = planSelectiveRun(detected.ok ? detected.files : [], {
+        fileExists: (path) => existsSync(join(dir, path)),
+        distReady: true,
+      });
+      expect(plan.mode).toBe("full");
+      expect(plan.reasons).toEqual(["shared file: scripts/check-output.mjs"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
