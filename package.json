@@ -27,7 +27,7 @@
     "typecheck": "tsc -p tsconfig.test.json",
     "lint": "eslint --flag unstable_native_nodejs_ts_config .",
     "test": "vitest run test --exclude test/live/**",
-    "test:selective": "node scripts/selective-test.ts",
+    "test:selective": "npm run build && npm run typecheck && npm run lint && npm test",
     "test:live": "vitest run --dir test/live"
   },
   "dependencies": {
