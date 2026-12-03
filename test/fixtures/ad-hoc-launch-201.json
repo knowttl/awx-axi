@@ -1,0 +1,10 @@
+{
+  "$tag": "24.6.1",
+  "$source": "docs/rest_api/api_ref.rst.txt:1601-1700",
+  "$note": "AWX 24.6.1 POST /api/v2/ad_hoc_commands/ returns 201 Created with the queued ad hoc command id and pending status.",
+  "status": 201,
+  "body": {
+    "id": 403,
+    "status": "pending"
+  }
+}

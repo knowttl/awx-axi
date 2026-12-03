@@ -3,8 +3,10 @@
  */
 import { pageBudget, PAGINATION_FLAGS, PAGINATION_HELP } from "../../core/paginate.js";
 import { AxiError } from "axi-sdk-js";
+import { parse as parseYaml } from "yaml";
 
 import { errorForResponse, validationError } from "../../core/errors.js";
+import { isLive, parseInteger } from "../../core/mutations.js";
 import { detailOutput, listOutput, rawRegion, type Row } from "../../core/output.js";
 import { pollUntilTerminal, succeeded } from "../../core/poll.js";
 import {
@@ -195,6 +197,78 @@ function* stdoutPlan(input: SubcommandInput): Plan<DomainResult> {
   });
 }
 
+function isPlainMapping(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasCycle(
+  value: unknown,
+  ancestors = new WeakSet<object>(),
+  visited = new WeakSet<object>(),
+): boolean {
+  if (value === null || typeof value !== "object") return false;
+  if (ancestors.has(value)) return true;
+  if (visited.has(value)) return false;
+  ancestors.add(value);
+  for (const child of Object.values(value)) {
+    if (hasCycle(child, ancestors, visited)) return true;
+  }
+  ancestors.delete(value);
+  visited.add(value);
+  return false;
+}
+
+/**
+ * Validate `--extra-vars` for `ad-hoc launch` and return the string AWX expects.
+ * Inline JSON objects are normalized with `JSON.stringify`; acyclic YAML
+ * mappings are preserved as YAML strings so existing callers keep working.
+ */
+function parseAdHocExtraVars(raw: string): string {
+  let jsonParsed = false;
+  let jsonValue: unknown;
+  try {
+    jsonValue = JSON.parse(raw);
+    jsonParsed = true;
+  } catch {
+    // try YAML mapping below
+  }
+  if (jsonParsed) {
+    if (isPlainMapping(jsonValue)) {
+      return JSON.stringify(jsonValue);
+    }
+    throw validationError("--extra-vars must be a JSON object or YAML mapping", [
+      `Provide extra vars as a JSON object or YAML mapping, e.g. --extra-vars '{"env":"prod"}' or --extra-vars 'env: prod'`,
+    ]);
+  }
+
+  let yamlValue: unknown;
+  try {
+    yamlValue = parseYaml(raw, {
+      merge: true,
+      uniqueKeys: false,
+      logLevel: "error",
+    });
+  } catch {
+    throw validationError("--extra-vars must be a JSON object or YAML mapping", [
+      `Provide extra vars as a JSON object or YAML mapping, e.g. --extra-vars '{"env":"prod"}' or --extra-vars 'env: prod'`,
+    ]);
+  }
+
+  if (!isPlainMapping(yamlValue)) {
+    throw validationError("--extra-vars must be a JSON object or YAML mapping", [
+      `Provide extra vars as a JSON object or YAML mapping, e.g. --extra-vars '{"env":"prod"}' or --extra-vars 'env: prod'`,
+    ]);
+  }
+
+  if (hasCycle(yamlValue)) {
+    throw validationError("--extra-vars must not contain circular YAML aliases", [
+      `Remove self-referencing aliases from --extra-vars`,
+    ]);
+  }
+
+  return raw;
+}
+
 function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
   const invArg = input.args[0] ?? (typeof input.flags.inventory === "string" ? input.flags.inventory : undefined);
   if (invArg === undefined || invArg === "") {
@@ -202,6 +276,19 @@ function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
       "Run `awx-axi inventory list` to find an inventory",
     ]);
   }
+
+  const extraVars =
+    typeof input.flags["extra-vars"] === "string"
+      ? parseAdHocExtraVars(input.flags["extra-vars"])
+      : undefined;
+  const verbosity =
+    typeof input.flags.verbosity === "string"
+      ? parseInteger(input.flags.verbosity, "--verbosity", 0, 5)
+      : undefined;
+  const forks =
+    typeof input.flags.forks === "string"
+      ? parseInteger(input.flags.forks, "--forks", 0)
+      : undefined;
 
   const inventoryId = yield* resolveId(invArg, {
     listRoute: "inventories/",
@@ -212,12 +299,19 @@ function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
 
   let credentialId: number | undefined;
   if (typeof input.flags.credential === "string") {
-    credentialId = yield* resolveId(input.flags.credential, {
+    const rawCredential = input.flags.credential;
+    credentialId = yield* resolveId(rawCredential, {
       listRoute: "credentials/",
       noun: "credential",
       listCommand: "credential list",
       command: "ad-hoc launch",
     });
+    if (/^\d+$/.test(rawCredential)) {
+      const credentialRes = yield* read(`credentials/${credentialId}/`);
+      if (credentialRes.status !== 200) {
+        throw errorForResponse(credentialRes, { subject: `credential ${credentialId}` });
+      }
+    }
   }
 
   const moduleName = typeof input.flags["module-name"] === "string"
@@ -240,24 +334,20 @@ function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
 
   if (credentialId !== undefined) payload.credential = credentialId;
   if (typeof input.flags.limit === "string") payload.limit = input.flags.limit;
-  if (typeof input.flags.verbosity === "string") payload.verbosity = Number(input.flags.verbosity);
-  if (typeof input.flags["extra-vars"] === "string") {
-    try {
-      payload.extra_vars = JSON.parse(input.flags["extra-vars"]);
-    } catch {
-      payload.extra_vars = input.flags["extra-vars"];
-    }
-  }
+  if (extraVars !== undefined) payload.extra_vars = extraVars;
+  if (input.flags.become === true) payload.become_enabled = true;
+  if (verbosity !== undefined) payload.verbosity = verbosity;
+  if (forks !== undefined) payload.forks = forks;
 
-  const isLive = input.flags.confirm === true && input.flags["dry-run"] !== true;
-  if (!isLive) {
+  // Operational write gates (docs/design.md:329-336, docs/safety.md:5-6,14):
+  // preview by default, act only with --confirm and without --dry-run, and
+  // enforce AWX_AXI_READ_ONLY=1 at transport. awx-axi has no --execute flag.
+  if (!isLive(input.flags)) {
     return detailOutput({
       label: "dry_run",
       fields: {
         action: "launch",
-        inventory: inventoryId,
-        module_name: moduleName,
-        module_args: moduleArgs,
+        ...payload,
         would_send: "POST ad_hoc_commands/",
       },
       help: ["Re-run with --confirm to launch"],
@@ -342,7 +432,7 @@ export const adHocDomain: Domain = defineDomain({
     "ad-hoc: inspect and launch ad hoc commands",
     "",
     "Subcommands:",
-    "  launch   [<inventory>] [--module-name <m>] [--module-args <a>] [--confirm] [--dry-run]",
+    "  launch   [<inventory>] [--inventory <id|name>] [--credential <id|name>] [--module-name <m>] [--module-args <a>] [--limit <h>] [--extra-vars '<json|yaml>'] [--become] [--verbosity <0-5>] [--forks <n>] [--wait] [--timeout <s>] [--confirm] [--dry-run]",
     "  list     [--search <s>] [--limit <n>]",
     "  show     <id>",
     "  events   <id> [--host <h>] [--task <t>] [--limit <n>]",
@@ -351,17 +441,19 @@ export const adHocDomain: Domain = defineDomain({
   subcommands: [
     {
       name: "launch",
-      help: "awx-axi ad-hoc launch [<inventory>] [--module-name <m>] [--module-args <a>] [--confirm] [--dry-run]",
+      help: "awx-axi ad-hoc launch [<inventory>] [--inventory <id|name>] [--credential <id|name>] [--module-name <m>] [--module-args <a>] [--limit <h>] [--extra-vars '<json|yaml>'] [--become] [--verbosity <0-5>] [--forks <n>] [--wait] [--timeout <s>] [--confirm] [--dry-run]",
       flags: [
         { name: "inventory", description: "inventory id or name", takesValue: true },
         { name: "module-name", description: "module name (e.g. command)", takesValue: true },
         { name: "module", description: "alias for module-name", takesValue: true },
         { name: "module-args", description: "module arguments", takesValue: true },
         { name: "args", description: "alias for module-args", takesValue: true },
-        { name: "credential", description: "credential id or name", takesValue: true },
+        { name: "credential", description: "machine credential id or name", takesValue: true },
         { name: "limit", description: "host limit", takesValue: true },
-        { name: "extra-vars", description: "extra vars JSON", takesValue: true },
+        { name: "extra-vars", description: "extra vars JSON/YAML mapping", takesValue: true },
+        { name: "become", description: "enable privilege escalation (become_enabled)", takesValue: false },
         { name: "verbosity", description: "verbosity level 0-5", takesValue: true },
+        { name: "forks", description: "parallel host forks (>= 0)", takesValue: true },
         { name: "wait", description: "wait for completion", takesValue: false },
         { name: "timeout", description: "wait timeout in seconds", takesValue: true },
         { name: "confirm", description: "confirm live execution", takesValue: false },

@@ -887,7 +887,7 @@ awx-axi approval deny <id|name> [--confirm] [--dry-run]
 ad-hoc: inspect and launch ad hoc commands
 
 Subcommands:
-  launch   [<inventory>] [--module-name <m>] [--module-args <a>] [--confirm] [--dry-run]
+  launch   [<inventory>] [--inventory <id|name>] [--credential <id|name>] [--module-name <m>] [--module-args <a>] [--limit <h>] [--extra-vars '<json|yaml>'] [--become] [--verbosity <0-5>] [--forks <n>] [--wait] [--timeout <s>] [--confirm] [--dry-run]
   list     [--search <s>] [--limit <n>]
   show     <id>
   events   <id> [--host <h>] [--task <t>] [--limit <n>]
@@ -897,7 +897,7 @@ Subcommands:
 ### ad-hoc launch
 
 ```text
-awx-axi ad-hoc launch [<inventory>] [--module-name <m>] [--module-args <a>] [--confirm] [--dry-run]
+awx-axi ad-hoc launch [<inventory>] [--inventory <id|name>] [--credential <id|name>] [--module-name <m>] [--module-args <a>] [--limit <h>] [--extra-vars '<json|yaml>'] [--become] [--verbosity <0-5>] [--forks <n>] [--wait] [--timeout <s>] [--confirm] [--dry-run]
 ```
 
 ### ad-hoc list
