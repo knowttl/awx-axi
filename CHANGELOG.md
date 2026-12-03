@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.1](https://github.com/knowttl/awx-axi/compare/awx-axi-v0.2.0...awx-axi-v0.2.1) (2026-12-03)
+
+
+### Features
+
+* **ad-hoc:** support credential, extra-vars, limit, become, verbosity and forks on launch ([#100](https://github.com/knowttl/awx-axi/issues/100)) ([#101](https://github.com/knowttl/awx-axi/issues/101)) ([49b7233](https://github.com/knowttl/awx-axi/commit/49b723311f0673c02a93928103915193a0edfbd5))
+* **test:** add test:selective command with full-suite fallback ([#99](https://github.com/knowttl/awx-axi/issues/99)) ([9a38295](https://github.com/knowttl/awx-axi/commit/9a38295486a752a63b858fe4840b07d1d953b1e1))
+
+
+### Bug Fixes
+
+* honour injected HOME in profile paths and run packaged help checks concurrently ([#97](https://github.com/knowttl/awx-axi/issues/97)) ([3f992c1](https://github.com/knowttl/awx-axi/commit/3f992c1420e922fd635898cecd495b79ff76c78f))
+
 ## [0.2.0](https://github.com/knowttl/awx-axi/compare/awx-axi-v0.1.15...awx-axi-v0.2.0) (2026-12-01)
 
 
