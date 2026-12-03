@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { main } from "../src/cli.js";
 import { redactResult } from "../src/core/redact.js";
@@ -361,6 +361,42 @@ describe("ad-hoc domain (design.md §7.2)", () => {
     expect(preview.stdout).not.toContain("hunter2-secret-value");
     expect(preview.requests.every((r) => r.method === "GET")).toBe(true);
     expect(preview.journalLines).toHaveLength(0);
+
+    const stderrChunks: string[] = [];
+    const warnings: string[] = [];
+    const onWarning = (warning: Error) => {
+      warnings.push(warning.message);
+    };
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    });
+    process.on("warning", onWarning);
+    try {
+      const taggedPreview = await runWithFixtureHttp(
+        [
+          "ad-hoc",
+          "launch",
+          "5",
+          "--credential",
+          "prod-ssh",
+          "--extra-vars",
+          "db_password: !vault hunter2-secret-value",
+        ],
+        ["credential-name-one"],
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(taggedPreview.exitCode).toBe(0);
+      expect(taggedPreview.stdout).toContain("extra_vars: ***");
+      expect(taggedPreview.stdout).not.toContain("hunter2-secret-value");
+      expect(stderrChunks.join("")).not.toContain("hunter2-secret-value");
+      expect(warnings.join("\n")).not.toContain("hunter2-secret-value");
+      expect(warnings).toHaveLength(0);
+    } finally {
+      process.off("warning", onWarning);
+      stderrSpy.mockRestore();
+    }
   });
 
   it("ad-hoc launch rejects circular YAML --extra-vars without overflowing and redactResult tolerates cyclic YAML", async () => {

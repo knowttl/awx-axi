@@ -93,7 +93,7 @@ function hasSensitiveKey(value: unknown, seen = new WeakSet<object>()): boolean 
 function redactExtraVars(text: string): string {
   let parsed: unknown;
   try {
-    parsed = parseYaml(text);
+    parsed = parseYaml(text, { logLevel: "error" });
   } catch {
     registerSecret(text);
     return REDACTION;
