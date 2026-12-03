@@ -5,143 +5,27 @@ import { describe, expect, it } from "vitest";
 
 import { main } from "../src/cli.js";
 import { redactResult } from "../src/core/redact.js";
-import { HttpTransport } from "../src/core/transport.js";
+import { HttpTransport, type RecordedExchange } from "../src/core/transport.js";
+import { fixtureFetch } from "./support/fixtures.js";
 import { runCli } from "./support/run.js";
 
-interface FakeRequest {
+interface WireRequest {
   readonly method: string;
   readonly url: string;
   readonly body: unknown;
 }
 
 /**
- * Request-inspecting fake AWX controller over HttpTransport: validates
- * credentials and `POST /api/v2/ad_hoc_commands/` payloads dynamically so
- * tests prove which payload defects trigger 400/404 and which succeed.
+ * Exercise `main` over `HttpTransport` backed by the shared fixture-serving
+ * fetch stub (`test/support/fixtures.ts`) so wire-level URLs, serialized JSON
+ * bodies, and write-journal entries can be asserted against versioned AWX 24.6.1 fixtures.
  */
-async function runAgainstFakeAwx(
+async function runWithFixtureHttp(
   argv: string[],
+  fixtures: readonly (string | RecordedExchange)[],
   env: Record<string, string | undefined> = {},
-): Promise<{ stdout: string; exitCode: number; requests: FakeRequest[]; journalLines: string[] }> {
-  const knownCredentials = new Map<number, { id: number; name: string; kind: string }>([
-    [101, { id: 101, name: "prod-ssh", kind: "ssh" }],
-  ]);
-  const requests: FakeRequest[] = [];
-
-  const fakeFetch = (
-    url: string,
-    init: { method: string; headers: Record<string, string>; body?: string },
-  ): Promise<Response> => {
-    const parsedUrl = new URL(url);
-    const parsedBody = init.body === undefined ? undefined : (JSON.parse(init.body) as Record<string, unknown>);
-    requests.push({ method: init.method, url: parsedUrl.pathname + parsedUrl.search, body: parsedBody });
-
-    const credDetailMatch = /^\/api\/v2\/credentials\/(\d+)\/$/.exec(parsedUrl.pathname);
-    if (init.method === "GET" && credDetailMatch !== null) {
-      const id = Number(credDetailMatch[1]);
-      const found = knownCredentials.get(id);
-      if (found === undefined) {
-        return Promise.resolve(
-          new Response(JSON.stringify({ detail: "Not found." }), {
-            status: 404,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify(found), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      );
-    }
-
-    if (init.method === "GET" && parsedUrl.pathname === "/api/v2/credentials/") {
-      const exact = parsedUrl.searchParams.get("name");
-      const iexact = parsedUrl.searchParams.get("name__iexact");
-      const matches = [...knownCredentials.values()].filter((c) =>
-        exact !== null ? c.name === exact : iexact !== null ? c.name.toLowerCase() === iexact.toLowerCase() : true,
-      );
-      return Promise.resolve(
-        new Response(JSON.stringify({ count: matches.length, next: null, previous: null, results: matches }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        }),
-      );
-    }
-
-    if (init.method === "POST" && parsedUrl.pathname === "/api/v2/ad_hoc_commands/") {
-      const body = parsedBody ?? {};
-      if (body.credential === undefined || body.credential === null) {
-        return Promise.resolve(
-          new Response(JSON.stringify({ credential: ["This field cannot be blank."] }), {
-            status: 400,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      if (typeof body.credential !== "number" || !knownCredentials.has(body.credential)) {
-        return Promise.resolve(
-          new Response(JSON.stringify({ credential: [`Invalid pk "${String(body.credential)}" - object does not exist.`] }), {
-            status: 400,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      if (body.extra_vars !== undefined && typeof body.extra_vars !== "string") {
-        return Promise.resolve(
-          new Response(JSON.stringify({ extra_vars: ["Must be a JSON/YAML string."] }), {
-            status: 400,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      if (body.become_enabled !== undefined && typeof body.become_enabled !== "boolean") {
-        return Promise.resolve(
-          new Response(JSON.stringify({ become_enabled: ["Must be a boolean."] }), {
-            status: 400,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      if (
-        body.verbosity !== undefined &&
-        (typeof body.verbosity !== "number" || !Number.isInteger(body.verbosity) || body.verbosity < 0 || body.verbosity > 5)
-      ) {
-        return Promise.resolve(
-          new Response(JSON.stringify({ verbosity: ["Must be an integer 0-5."] }), {
-            status: 400,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      if (
-        body.forks !== undefined &&
-        (typeof body.forks !== "number" || !Number.isInteger(body.forks) || body.forks < 0)
-      ) {
-        return Promise.resolve(
-          new Response(JSON.stringify({ forks: ["Must be a non-negative integer."] }), {
-            status: 400,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify({ id: 403, status: "pending" }), {
-          status: 201,
-          headers: { "content-type": "application/json" },
-        }),
-      );
-    }
-
-    return Promise.resolve(
-      new Response(JSON.stringify({ detail: `Unexpected ${init.method} ${parsedUrl.pathname}` }), {
-        status: 500,
-        headers: { "content-type": "application/json" },
-      }),
-    );
-  };
-
+): Promise<{ stdout: string; exitCode: number; requests: WireRequest[]; journalLines: string[] }> {
+  const { fetch, calls } = fixtureFetch(fixtures);
   const tempDir = mkdtempSync(join(tmpdir(), "awx-adhoc-test-"));
   const journalPath = join(tempDir, "writes.log");
   const effectiveEnv: Record<string, string | undefined> = {
@@ -154,7 +38,7 @@ async function runAgainstFakeAwx(
     apiBasePath: "/api/v2/",
     readOnly: effectiveEnv.AWX_AXI_READ_ONLY === "1",
     env: effectiveEnv,
-    fetch: fakeFetch,
+    fetch,
   });
 
   const chunks: string[] = [];
@@ -177,6 +61,11 @@ async function runAgainstFakeAwx(
     const journalLines = existsSync(journalPath)
       ? readFileSync(journalPath, "utf8").trim().split("\n").filter((line) => line.length > 0)
       : [];
+    const requests: WireRequest[] = calls.map((call) => ({
+      method: call.method,
+      url: call.url.pathname + call.url.search,
+      body: call.body === undefined ? undefined : (JSON.parse(call.body) as unknown),
+    }));
     return {
       stdout: chunks.join(""),
       exitCode: Number(process.exitCode ?? 0),
@@ -305,16 +194,19 @@ describe("ad-hoc domain (design.md §7.2)", () => {
   });
 
   it("ad-hoc launch reproduces #100 rejection without --credential and succeeds with machine credential, extra vars, limit, become, verbosity, and forks", async () => {
-    const rejected = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--module-name",
-      "win_service",
-      "--module-args",
-      "name=Spooler",
-      "--confirm",
-    ]);
+    const rejected = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--module-name",
+        "win_service",
+        "--module-args",
+        "name=Spooler",
+        "--confirm",
+      ],
+      ["ad-hoc-launch-400-missing-credential"],
+    );
 
     expect(rejected.exitCode).toBe(2);
     expect(rejected.stdout).toContain("credential: This field cannot be blank.");
@@ -326,27 +218,30 @@ describe("ad-hoc domain (design.md §7.2)", () => {
       },
     ]);
 
-    const accepted = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--credential",
-      "prod-ssh",
-      "--module-name",
-      "win_service",
-      "--module-args",
-      "name=Spooler",
-      "--limit",
-      "web-01",
-      "--extra-vars",
-      '{"env":"prod","retries":2}',
-      "--become",
-      "--verbosity",
-      "2",
-      "--forks",
-      "10",
-      "--confirm",
-    ]);
+    const accepted = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--credential",
+        "prod-ssh",
+        "--module-name",
+        "win_service",
+        "--module-args",
+        "name=Spooler",
+        "--limit",
+        "web-01",
+        "--extra-vars",
+        '{"env":"prod","retries":2}',
+        "--become",
+        "--verbosity",
+        "2",
+        "--forks",
+        "10",
+        "--confirm",
+      ],
+      ["credential-name-one", "ad-hoc-launch-201"],
+    );
 
     expect(accepted.exitCode).toBe(0);
     expect(accepted.stdout).toContain("id: 403");
@@ -375,22 +270,25 @@ describe("ad-hoc domain (design.md §7.2)", () => {
   });
 
   it("ad-hoc launch serializes inline JSON --extra-vars as a string at the AWX boundary using base-recognized flags", async () => {
-    const run = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--credential",
-      "prod-ssh",
-      "--module-name",
-      "win_service",
-      "--module-args",
-      "name=Spooler",
-      "--limit",
-      "web-01",
-      "--extra-vars",
-      '{"env":"prod"}',
-      "--confirm",
-    ]);
+    const run = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--credential",
+        "prod-ssh",
+        "--module-name",
+        "win_service",
+        "--module-args",
+        "name=Spooler",
+        "--limit",
+        "web-01",
+        "--extra-vars",
+        '{"env":"prod"}',
+        "--confirm",
+      ],
+      ["credential-name-one", "ad-hoc-launch-201"],
+    );
 
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain("id: 403");
@@ -416,18 +314,21 @@ describe("ad-hoc domain (design.md §7.2)", () => {
   });
 
   it("ad-hoc launch preserves YAML mapping --extra-vars strings and redacts sensitive keys in preview", async () => {
-    const live = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--credential",
-      "prod-ssh",
-      "--module-name",
-      "ping",
-      "--extra-vars",
-      "env: prod\nretries: 2",
-      "--confirm",
-    ]);
+    const live = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--credential",
+        "prod-ssh",
+        "--module-name",
+        "ping",
+        "--extra-vars",
+        "env: prod\nretries: 2",
+        "--confirm",
+      ],
+      ["credential-name-one", "ad-hoc-launch-201"],
+    );
 
     expect(live.exitCode).toBe(0);
     expect(live.requests[1]).toEqual({
@@ -442,15 +343,18 @@ describe("ad-hoc domain (design.md §7.2)", () => {
       },
     });
 
-    const preview = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--credential",
-      "prod-ssh",
-      "--extra-vars",
-      "env: prod\ndb_password: hunter2-secret-value",
-    ]);
+    const preview = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--credential",
+        "prod-ssh",
+        "--extra-vars",
+        "env: prod\ndb_password: hunter2-secret-value",
+      ],
+      ["credential-name-one"],
+    );
 
     expect(preview.exitCode).toBe(0);
     expect(preview.stdout).toContain("extra_vars: ***");
@@ -460,15 +364,18 @@ describe("ad-hoc domain (design.md §7.2)", () => {
   });
 
   it("ad-hoc launch rejects circular YAML --extra-vars without overflowing and redactResult tolerates cyclic YAML", async () => {
-    const cyclic = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--credential",
-      "prod-ssh",
-      "--extra-vars",
-      "node: &node {child: *node}",
-    ]);
+    const cyclic = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--credential",
+        "prod-ssh",
+        "--extra-vars",
+        "node: &node {child: *node}",
+      ],
+      [],
+    );
 
     expect(cyclic.exitCode).toBe(2);
     expect(cyclic.stdout).toContain("code: VALIDATION_ERROR");
@@ -497,15 +404,18 @@ describe("ad-hoc domain (design.md §7.2)", () => {
       "l: [*k, *k]",
     ].join("\n");
 
-    const res = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--credential",
-      "prod-ssh",
-      "--extra-vars",
-      aliasBomb,
-    ]);
+    const res = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--credential",
+        "prod-ssh",
+        "--extra-vars",
+        aliasBomb,
+      ],
+      [],
+    );
 
     expect(res.exitCode).toBe(2);
     expect(res.stdout).toContain("code: VALIDATION_ERROR");
@@ -541,36 +451,43 @@ describe("ad-hoc domain (design.md §7.2)", () => {
   });
 
   it("ad-hoc launch enforces all write gates and journals only confirmed live writes", async () => {
-    const noConfirm = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--credential",
-      "prod-ssh",
-      "--become",
-    ]);
+    const noConfirm = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--credential",
+        "prod-ssh",
+        "--become",
+      ],
+      ["credential-name-one"],
+    );
     expect(noConfirm.exitCode).toBe(0);
     expect(noConfirm.stdout).toContain("dry_run:");
     expect(noConfirm.requests.every((r) => r.method === "GET")).toBe(true);
     expect(noConfirm.journalLines).toHaveLength(0);
 
-    const dryRunOverride = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--credential",
-      "prod-ssh",
-      "--become",
-      "--confirm",
-      "--dry-run",
-    ]);
+    const dryRunOverride = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--credential",
+        "prod-ssh",
+        "--become",
+        "--confirm",
+        "--dry-run",
+      ],
+      ["credential-name-one"],
+    );
     expect(dryRunOverride.exitCode).toBe(0);
     expect(dryRunOverride.stdout).toContain("dry_run:");
     expect(dryRunOverride.requests.every((r) => r.method === "GET")).toBe(true);
     expect(dryRunOverride.journalLines).toHaveLength(0);
 
-    const readOnly = await runAgainstFakeAwx(
+    const readOnly = await runWithFixtureHttp(
       ["ad-hoc", "launch", "5", "--credential", "prod-ssh", "--become", "--confirm"],
+      ["credential-name-one"],
       { AWX_AXI_READ_ONLY: "1" },
     );
     expect(readOnly.exitCode).toBe(1);
@@ -580,28 +497,34 @@ describe("ad-hoc domain (design.md §7.2)", () => {
 
     // Per docs/design.md:329-336 and docs/safety.md:5-6,14, awx-axi has no --execute flag;
     // passing --execute is rejected before any write.
-    const unknownExecute = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--credential",
-      "prod-ssh",
-      "--become",
-      "--execute",
-    ]);
+    const unknownExecute = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--credential",
+        "prod-ssh",
+        "--become",
+        "--execute",
+      ],
+      [],
+    );
     expect(unknownExecute.exitCode).toBe(2);
     expect(unknownExecute.requests).toHaveLength(0);
     expect(unknownExecute.journalLines).toHaveLength(0);
 
-    const confirmed = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--credential",
-      "prod-ssh",
-      "--become",
-      "--confirm",
-    ]);
+    const confirmed = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--credential",
+        "prod-ssh",
+        "--become",
+        "--confirm",
+      ],
+      ["credential-name-one", "ad-hoc-launch-201"],
+    );
     expect(confirmed.exitCode).toBe(0);
     expect(confirmed.requests.some((r) => r.method === "POST")).toBe(true);
     expect(confirmed.journalLines).toHaveLength(1);
@@ -609,16 +532,19 @@ describe("ad-hoc domain (design.md §7.2)", () => {
   });
 
   it("ad-hoc launch verifies numeric credential ID and fails before any write when missing", async () => {
-    const missing = await runAgainstFakeAwx([
-      "ad-hoc",
-      "launch",
-      "5",
-      "--credential",
-      "999",
-      "--module-name",
-      "ping",
-      "--confirm",
-    ]);
+    const missing = await runWithFixtureHttp(
+      [
+        "ad-hoc",
+        "launch",
+        "5",
+        "--credential",
+        "999",
+        "--module-name",
+        "ping",
+        "--confirm",
+      ],
+      ["named-url-403-as-404"],
+    );
 
     expect(missing.exitCode).toBe(1);
     expect(missing.stdout).toContain("code: NOT_FOUND");
