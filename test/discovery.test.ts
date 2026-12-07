@@ -3,6 +3,7 @@ import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = resolve(process.cwd(), "test");
+const discovered = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const helperDirs = new Set(["live", "support", "fixtures", "contracts"]);
 
 const listFiles = (dir: string): string[] =>
@@ -14,8 +15,8 @@ const listFiles = (dir: string): string[] =>
   });
 
 describe("test discovery", () => {
-  it("every file under test/ outside helper folders matches the Vitest *.test.ts pattern", () => {
-    const unmatched = listFiles(root).filter((file) => !file.endsWith(".test.ts"));
+  it("every file under test/ outside helper folders matches the Vitest default include pattern", () => {
+    const unmatched = listFiles(root).filter((file) => !discovered.test(file));
     expect(unmatched).toEqual([]);
   });
 });
