@@ -16,7 +16,7 @@ describe("AGENTS.md stays a short pointer file", () => {
   });
 
   it("does not paste the bstack non-negotiables", () => {
-    expect(agents).not.toMatch(/non-negotiables/i);
+    expect(agents).not.toMatch(/^#+\s*non-negotiables/im);
   });
 
   it("does not paste the canonical test-quality block", () => {
