@@ -70,6 +70,14 @@ describe("AGENTS.md rules home check", () => {
     expect(overBudget("x".repeat(4096))).toBe(false);
   });
 
+  it("flags the tests-after instruction on its own line", () => {
+    expect(pastesTestsAfter("Keep it short.\ntests are never required first\n")).toBe(true);
+  });
+
+  it("accepts text without the tests-after instruction", () => {
+    expect(pastesTestsAfter("Write the failing test first.\n")).toBe(false);
+  });
+
   it("accepts ordinary pointer lines", () => {
     const pointers = [
       "Read the canonical test-quality rules in the verification skill.",
