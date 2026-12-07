@@ -37,6 +37,12 @@ const pastesTestsAfter = (text: string): boolean =>
 const lineCount = (text: string): number =>
   text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
+const keepsCredentialException = (text: string): boolean =>
+  lineList(text).some((line) => line.includes("docs/design.md") && line.includes("credential"));
+
+const bansTestFirstRequest = (text: string): boolean =>
+  text.toLowerCase().includes("never ask for a test to be written first");
+
 const overBudget = (text: string): boolean =>
   lineCount(text) >= 25 || Buffer.byteLength(text, "utf8") >= 4096;
 
