@@ -28,7 +28,7 @@
     "lint": "eslint --flag unstable_native_nodejs_ts_config .",
     "test": "vitest run test --exclude test/live/**",
     "test:selective": "npm run build && npm run typecheck && npm run lint && npm test && npm run docs:commands -- --check",
-    "test:live": "vitest run --dir test/live"
+    "test:live": "vitest run --config vitest.live.config.ts"
   },
   "dependencies": {
     "@toon-format/toon": "2.3.1",

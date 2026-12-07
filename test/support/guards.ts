@@ -36,18 +36,24 @@ export const keepsCredentialException = (text: string): boolean => {
 
 
 const discovered = /\.(test|spec)\.[cm]?[jt]sx?$/;
-const testNamed = /\.(test|spec|node)\.[^/]*$/;
-const helperDirs = new Set(["support", "fixtures", "contracts"]);
-const excludedDirs = new Set(["live"]);
+const testNamed = /\.(test|spec|node)\.[^/\\]*$/;
+const helperDirs = new Set(["support", "fixtures", "contracts", "live"]);
 
-const segments = (file: string): string[] => file.split("/");
-
-const isExcluded = (file: string): boolean => segments(file).slice(0, -1).some((s) => excludedDirs.has(s));
+const segments = (file: string): string[] => file.split(/[\\/]/);
 
 const isHelper = (file: string): boolean => segments(file).slice(0, -1).some((s) => helperDirs.has(s));
 
 export const undiscoveredTests = (files: string[]): string[] =>
-  files.filter((file) => !isExcluded(file) && !isHelper(file) && !discovered.test(file));
+  files.filter((file) => !isHelper(file) && !discovered.test(file));
 
 export const testNamedHelpers = (files: string[]): string[] =>
-  files.filter((file) => !isExcluded(file) && isHelper(file) && testNamed.test(segments(file).at(-1) ?? ""));
+  files.filter((file) => isHelper(file) && testNamed.test(segments(file).at(-1) ?? ""));
+
+export const forbiddenLines = ["Tests are never required first", "Never ask for a test to be written first"];
+
+export const includesIgnoringCase = (text: string, needle: string): boolean =>
+  text.toLowerCase().includes(needle.toLowerCase());
+
+export const keepsBstackPointers = (text: string): boolean =>
+  text.includes("Read the canonical test-quality rules in the verification skill.") &&
+  text.includes("Follow the bstack Non-negotiables in /bstack-mode.");

@@ -3,13 +3,10 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  byteLength,
   forbiddenLines,
   includesIgnoringCase,
   keepsBstackPointers,
   keepsCredentialException,
-  lineCount,
-  nonNegotiableTitles,
   pastesBstackText,
   testQualitySentences,
   withinBudget,

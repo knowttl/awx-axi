@@ -1,10 +1,21 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import process from "node:process";
-import { DOMAINS } from "../dist/cli.js";
+import { DOMAINS, main } from "../dist/cli.js";
 
-const help = (args: string[]) => execFileSync(process.execPath, ["dist/bin/awx-axi.js", ...args, "--help"], { encoding: "utf8" }).trim();
+process.argv[1] = "dist/bin/awx-axi.js";
 const core = ["auth", "doctor", "config", "profile", "setup", "update"];
+const helpCalls = [
+  ...core.map((name) => [name]),
+  ...DOMAINS.flatMap((domain) => [[domain.name], ...domain.subcommands.map((command) => [domain.name, command.name])]),
+];
+const helpOutputs = new Map<string, string>();
+for (const args of helpCalls) {
+  let output = "";
+  await main({ argv: [...args, "--help"], stdout: { write: (chunk) => { output += chunk; } } });
+  helpOutputs.set(args.join(" "), output.trim());
+}
+process.exitCode = undefined;
+const help = (args: string[]) => helpOutputs.get(args.join(" ")) ?? "";
 const rows = [
   ["auth", "login, status, logout"],
   ["doctor", "credential permissions and controller identity"],
