@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   byteLength,
-  canonicalMarker,
+  forbiddenLines,
+  includesIgnoringCase,
+  keepsBstackPointers,
   keepsCredentialException,
   lineCount,
   nonNegotiableTitles,
@@ -54,15 +56,34 @@ describe("AGENTS.md budget", () => {
   });
 
   it("holds for the root AGENTS.md", () => {
-    const text = readFileSync(join(root, "AGENTS.md"), "utf8");
-    expect(byteLength(text)).toBeLessThan(4096);
-    expect(lineCount(text)).toBeLessThan(25);
+    expect(withinBudget(readFileSync(join(root, "AGENTS.md"), "utf8"))).toBe(true);
   });
 });
 
 describe("AGENTS.md pasted bstack text", () => {
   it("fails when the six test-quality sentences are pasted without an HTML comment", () => {
     expect(pastesBstackText(testQualitySentences.join("\n"))).toBe(true);
+  });
+
+  it("fails on exactly two test-quality sentences", () => {
+    expect(pastesBstackText(testQualitySentences.slice(0, 2).join("\n"))).toBe(true);
+  });
+
+  it("fails on any one test-quality sentence paired with another", () => {
+    for (const [index, sentence] of testQualitySentences.entries()) {
+      const other = testQualitySentences[(index + 1) % testQualitySentences.length] ?? "";
+      expect(pastesBstackText(`${sentence}\n${other}\n`), sentence).toBe(true);
+    }
+  });
+
+  it("passes one test-quality sentence alone", () => {
+    for (const sentence of testQualitySentences) {
+      expect(pastesBstackText(`${sentence}\n`), sentence).toBe(false);
+    }
+  });
+
+  it("passes the same Non-negotiable title twice", () => {
+    expect(pastesBstackText("Audit before editing.\nAudit before editing.\n")).toBe(false);
   });
 
   it("fails when two Non-negotiable lines are pasted", () => {
@@ -129,6 +150,54 @@ describe("forbidden lines", () => {
 
   it("keeps never ask for a test to be written first out of the review gate", () => {
     expect(reviewGateText().includes("never ask for a test to be written first")).toBe(false);
+  });
+});
+
+describe("forbidden lines in any capitalisation", () => {
+  it("matches a shouted forbidden line in a fixture", () => {
+    for (const line of forbiddenLines) {
+      expect(includesIgnoringCase(`Intro.\n${line.toUpperCase()}.\n`, line)).toBe(true);
+    }
+  });
+
+  it("does not match unrelated text in a fixture", () => {
+    for (const line of forbiddenLines) {
+      expect(includesIgnoringCase("Write the failing test first.\n", line)).toBe(false);
+    }
+  });
+
+  it("keeps every capitalisation of the tests-after line out of AGENTS.md and the review gate", () => {
+    for (const text of [...repoAgentsTexts(), reviewGateText()]) {
+      expect(includesIgnoringCase(text, "Tests are never required first")).toBe(false);
+    }
+  });
+
+  it("keeps every capitalisation of the test-first ban out of AGENTS.md and the review gate", () => {
+    for (const text of [...repoAgentsTexts(), reviewGateText()]) {
+      expect(includesIgnoringCase(text, "Never ask for a test to be written first")).toBe(false);
+    }
+  });
+});
+
+describe("bstack pointers", () => {
+  it("fails when no pointer is present", () => {
+    expect(keepsBstackPointers("Project rules.\n")).toBe(false);
+  });
+
+  it("fails when only the verification pointer is present", () => {
+    expect(keepsBstackPointers(`${pointerLines[0]}\n`)).toBe(false);
+  });
+
+  it("fails when only the Non-negotiables pointer is present", () => {
+    expect(keepsBstackPointers(`${pointerLines[2]}\n`)).toBe(false);
+  });
+
+  it("passes when both pointers are present", () => {
+    expect(keepsBstackPointers(`${pointerLines[0]}\n${pointerLines[2]}\n`)).toBe(true);
+  });
+
+  it("holds for the root AGENTS.md", () => {
+    expect(keepsBstackPointers(readFileSync(join(root, "AGENTS.md"), "utf8"))).toBe(true);
   });
 });
 

@@ -24,6 +24,16 @@ describe("test discovery", () => {
     ).toEqual(["support/scratch.node.ts", "fixtures/a.test.json", "contracts/b.spec.ts"]);
   });
 
+  it("treats the live folder as a helper folder", () => {
+    expect(testNamedHelpers(["live/commands.test.ts", "live/support/live.ts"])).toEqual(["live/commands.test.ts"]);
+    expect(undiscoveredTests(["live/commands.live.ts"])).toEqual([]);
+  });
+
+  it("classifies Windows separated paths", () => {
+    expect(testNamedHelpers(["support\\scratch.node.ts", "support\\ok.ts"])).toEqual(["support\\scratch.node.ts"]);
+    expect(undiscoveredTests(["support\\x.ts", "scratch.node.ts", "sub\\a.test.ts"])).toEqual(["scratch.node.ts"]);
+  });
+
   it("every file under test/ outside helper folders matches the command's discovery pattern", () => {
     const files = listFiles(root);
     for (const file of undiscoveredTests(files)) {
