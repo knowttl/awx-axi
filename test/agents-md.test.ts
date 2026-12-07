@@ -32,13 +32,17 @@ const pastesCanonicalBlock = (text: string): boolean =>
   lineList(text).some((line) => line.includes(canonicalMarker));
 
 const pastesTestsAfter = (text: string): boolean =>
-  lineList(text).some((line) => line.includes(testsAfterLine));
+  lineList(text).some((line) => line.toLowerCase().includes(testsAfterLine));
 
 const lineCount = (text: string): number =>
   text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
 const keepsCredentialException = (text: string): boolean =>
-  lineList(text).some((line) => line.includes("docs/design.md") && line.includes("credential"));
+  lineList(text)
+    .filter((line) => line.includes("docs/design.md"))
+    .slice(0, 1)
+    .every((line) => line.toLowerCase().includes("credential")) &&
+  text.includes("docs/design.md");
 
 const bansTestFirstRequest = (text: string): boolean =>
   text.toLowerCase().includes("never ask for a test to be written first");
