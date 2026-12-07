@@ -95,6 +95,29 @@ describe("AGENTS.md rules home check", () => {
     expect(pastesTestsAfter("Write the failing test first.\n")).toBe(false);
   });
 
+  it("flags a design pointer without the credential exception", () => {
+    expect(keepsCredentialException("- Design: `docs/design.md` is authoritative.\n")).toBe(false);
+  });
+
+  it("accepts a design pointer with the credential exception", () => {
+    expect(
+      keepsCredentialException("- Design: `docs/design.md` is authoritative, except credential handling.\n"),
+    ).toBe(true);
+  });
+
+  it("flags a review gate that bans asking for a test first", () => {
+    expect(bansTestFirstRequest("Never ask for a test to be written first.\n")).toBe(true);
+  });
+
+  it("accepts a review gate that allows asking for a test first", () => {
+    expect(bansTestFirstRequest("Do not ask for tests only to raise coverage.\n")).toBe(false);
+  });
+
+  it("keeps the credential exception and the review gate wording in the repo files", () => {
+    expect(keepsCredentialException(readFileSync(join(root, "AGENTS.md"), "utf8"))).toBe(true);
+    expect(bansTestFirstRequest(readFileSync(join(root, ".no-mistakes.yaml"), "utf8"))).toBe(false);
+  });
+
   it("accepts ordinary pointer lines", () => {
     const pointers = [
       "Read the canonical test-quality rules in the verification skill.",
