@@ -2,25 +2,19 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import {
+  byteLength,
+  canonicalMarker,
+  keepsCredentialException,
+  lineCount,
+  nonNegotiableTitles,
+  pastesBstackText,
+  testQualitySentences,
+  withinBudget,
+} from "./support/guards.js";
+
 const root = resolve(process.cwd());
 const skippedDirs = new Set([".git", "node_modules", "testdata"]);
-const nonNegotiableTitles = [
-  "Audit before editing.",
-  "Enforce the constraint ladder.",
-  "Prove checks before trusting them.",
-  "Verify real behaviour.",
-  "Match ceremony to stakes.",
-  "Derive the design from observable contracts.",
-];
-const testQualitySentences = [
-  "Write and review every test against these rules.",
-  "Trust upstream invariants: do not test states that types, schemas or database constraints already rule out.",
-  "Assert outcomes from an agreed source",
-  "Mock only true external boundaries",
-  "Test through the public interface: no private helpers",
-  "Every assertion must be able to fail when the behaviour breaks",
-];
-const canonicalMarker = "BEGIN canonical test-quality rules";
 const pointerLines = [
   "Read the canonical test-quality rules in the verification skill.",
   "**Test quality.** See docs/testing.md.",
@@ -34,25 +28,6 @@ const findAgentsFiles = (dir: string): string[] =>
     }
     return entry.name === "AGENTS.md" ? [join(dir, entry.name)] : [];
   });
-
-const byteLength = (text: string): number => Buffer.byteLength(text, "utf8");
-
-const lineCount = (text: string): number => text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
-
-const withinBudget = (text: string): boolean => byteLength(text) < 4096 && lineCount(text) < 25;
-
-const countContained = (text: string, needles: string[]): number =>
-  needles.filter((needle) => text.includes(needle)).length;
-
-const pastesBstackText = (text: string): boolean =>
-  countContained(text, nonNegotiableTitles) >= 2 ||
-  countContained(text, testQualitySentences) >= 2 ||
-  text.includes(canonicalMarker);
-
-const keepsCredentialException = (text: string): boolean => {
-  const designLines = text.split("\n").filter((line) => line.includes("docs/design.md"));
-  return (designLines[0] ?? "").toLowerCase().includes("credential");
-};
 
 const repoAgentsTexts = (): string[] => findAgentsFiles(root).map((file) => readFileSync(file, "utf8"));
 const reviewGateText = (): string => readFileSync(join(root, ".no-mistakes.yaml"), "utf8");

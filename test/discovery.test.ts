@@ -2,11 +2,9 @@ import { readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { testNamedHelpers, undiscoveredTests } from "./support/guards.js";
+
 const root = resolve(process.cwd(), "test");
-const discovered = /\.(test|spec)\.[cm]?[jt]sx?$/;
-const testNamed = /\.(test|spec|node)\.[^/]*$/;
-const helperDirs = new Set(["support", "fixtures", "contracts"]);
-const excludedDirs = new Set(["live"]);
 
 const listFiles = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
@@ -14,18 +12,6 @@ const listFiles = (dir: string): string[] =>
       ? listFiles(join(dir, entry.name))
       : [relative(root, join(dir, entry.name))],
   );
-
-const segments = (file: string): string[] => file.split("/");
-
-const isExcluded = (file: string): boolean => segments(file).slice(0, -1).some((s) => excludedDirs.has(s));
-
-const isHelper = (file: string): boolean => segments(file).slice(0, -1).some((s) => helperDirs.has(s));
-
-const undiscoveredTests = (files: string[]): string[] =>
-  files.filter((file) => !isExcluded(file) && !isHelper(file) && !discovered.test(file));
-
-const testNamedHelpers = (files: string[]): string[] =>
-  files.filter((file) => !isExcluded(file) && isHelper(file) && testNamed.test(segments(file).at(-1) ?? ""));
 
 describe("test discovery", () => {
   it("names a test file that the discovery pattern does not match", () => {
