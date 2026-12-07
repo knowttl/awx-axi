@@ -97,12 +97,28 @@ describe("AGENTS.md rules home check", () => {
     expect(pastesTestsAfter("Keep it short.\ntests are never required first\n")).toBe(true);
   });
 
+  it("flags the capitalised tests-after sentence on its own", () => {
+    expect(pastesTestsAfter("Tests are never required first.\n")).toBe(true);
+  });
+
   it("accepts text without the tests-after instruction", () => {
     expect(pastesTestsAfter("Write the failing test first.\n")).toBe(false);
   });
 
   it("flags a design pointer without the credential exception", () => {
     expect(keepsCredentialException("- Design: `docs/design.md` is authoritative.\n")).toBe(false);
+  });
+
+  it("checks the first design line even when a later line mentions the credential standard", () => {
+    expect(
+      keepsCredentialException(
+        "- Design: `docs/design.md` is authoritative.\n- Also see `docs/design.md` for the credential standard.\n",
+      ),
+    ).toBe(false);
+  });
+
+  it("accepts a title-cased credential exception on the design pointer", () => {
+    expect(keepsCredentialException("- Design: `docs/design.md`, except Credential handling.\n")).toBe(true);
   });
 
   it("accepts a design pointer with the credential exception", () => {
