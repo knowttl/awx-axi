@@ -70,9 +70,18 @@ describe("AGENTS.md rules home check", () => {
     expect(overBudget("x\n".repeat(24))).toBe(false);
   });
 
+  it("flags exactly 4096 bytes", () => {
+    expect(overBudget("x".repeat(4096))).toBe(true);
+  });
+
+  it("counts real trailing blank lines", () => {
+    expect(overBudget("x\n".repeat(24) + "\n\n")).toBe(true);
+    expect(overBudget("x\n".repeat(23) + "\n")).toBe(false);
+  });
+
   it("flags more than 4096 bytes", () => {
     expect(overBudget("x".repeat(4097))).toBe(true);
-    expect(overBudget("x".repeat(4096))).toBe(false);
+    expect(overBudget("x".repeat(4095))).toBe(false);
   });
 
   it("flags the tests-after instruction on its own line", () => {
