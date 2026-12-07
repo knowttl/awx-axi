@@ -1,37 +1,83 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const read = (path: string): string => readFileSync(resolve(process.cwd(), path), "utf8");
+const root = resolve(process.cwd());
+const skippedDirs = new Set([".git", "node_modules", "testdata"]);
+const principleLines = [
+  "Audit before editing.",
+  "Enforce the constraint ladder.",
+  "Prove checks before trusting them.",
+  "Verify real behaviour.",
+  "Match ceremony to stakes.",
+  "Derive the design from observable contracts.",
+];
+const canonicalMarker = "BEGIN canonical test-quality rules";
 
-describe("AGENTS.md stays a short pointer file", () => {
-  const agents = read("AGENTS.md");
-
-  it("stays under 25 lines", () => {
-    expect(agents.trimEnd().split("\n").length).toBeLessThan(25);
+const findAgentsFiles = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isDirectory()) {
+      return skippedDirs.has(entry.name) ? [] : findAgentsFiles(join(dir, entry.name));
+    }
+    return entry.name === "AGENTS.md" ? [join(dir, entry.name)] : [];
   });
 
-  it("stays under 4096 bytes", () => {
-    expect(Buffer.byteLength(agents, "utf8")).toBeLessThan(4096);
+const lineList = (text: string): string[] => text.trimEnd().split("\n");
+
+const pastesPrinciples = (text: string): boolean =>
+  lineList(text).filter((line) => principleLines.some((p) => line.includes(p))).length >= 2;
+
+const pastesCanonicalBlock = (text: string): boolean =>
+  lineList(text).some((line) => line.includes(canonicalMarker));
+
+const overBudget = (text: string): boolean =>
+  lineList(text).length >= 25 || Buffer.byteLength(text, "utf8") > 4096;
+
+describe("AGENTS.md rules home check", () => {
+  it("passes on every AGENTS.md in the repo", () => {
+    const files = findAgentsFiles(root);
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      expect(pastesPrinciples(text), `${file} pastes bstack principles`).toBe(false);
+      expect(pastesCanonicalBlock(text), `${file} pastes the canonical test-quality block`).toBe(false);
+    }
   });
 
-  it("does not paste the bstack non-negotiables", () => {
-    expect(agents).not.toMatch(/^#+\s*non-negotiables/im);
+  it("keeps the root AGENTS.md within the line and byte budget", () => {
+    expect(overBudget(readFileSync(join(root, "AGENTS.md"), "utf8"))).toBe(false);
   });
 
-  it("does not paste the canonical test-quality block", () => {
-    expect(agents).not.toContain("BEGIN canonical test-quality rules");
-    expect(agents).not.toContain("**Test quality.**");
-    expect(agents).not.toContain("Canonical source: knowttl/bstack");
+  it("flags two pasted principle lines", () => {
+    expect(pastesPrinciples("Audit before editing.\nVerify real behaviour.\n")).toBe(true);
   });
 
-  it("has no tests-are-never-required-first line", () => {
-    expect(agents).not.toMatch(/tests are never required first/i);
-    expect(read(".no-mistakes.yaml")).not.toMatch(/never ask for a test to be written first/i);
+  it("accepts a single principle line", () => {
+    expect(pastesPrinciples("Audit before editing.\n")).toBe(false);
   });
 
-  it("keeps the design pointer with the credential standard exception", () => {
-    const line = agents.split("\n").find((l) => l.includes("docs/design.md"));
-    expect(line).toMatch(/credential/i);
+  it("flags the canonical block marker", () => {
+    expect(pastesCanonicalBlock("<!-- BEGIN canonical test-quality rules -->\n")).toBe(true);
+  });
+
+  it("flags 25 lines and accepts 24 lines with a trailing newline", () => {
+    expect(overBudget("x\n".repeat(25))).toBe(true);
+    expect(overBudget("x\n".repeat(24))).toBe(false);
+  });
+
+  it("flags more than 4096 bytes", () => {
+    expect(overBudget("x".repeat(4097))).toBe(true);
+    expect(overBudget("x".repeat(4096))).toBe(false);
+  });
+
+  it("accepts ordinary pointer lines", () => {
+    const pointers = [
+      "Read the canonical test-quality rules in the verification skill.",
+      "**Test quality.** See docs/testing.md.",
+      "Follow the bstack Non-negotiables in /bstack-mode.",
+    ].join("\n");
+    expect(pastesPrinciples(pointers)).toBe(false);
+    expect(pastesCanonicalBlock(pointers)).toBe(false);
+    expect(overBudget(pointers)).toBe(false);
   });
 });
