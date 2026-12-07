@@ -12,6 +12,7 @@ const principleLines = [
   "Match ceremony to stakes.",
   "Derive the design from observable contracts.",
 ];
+const testsAfterLine = "tests are never required first";
 const canonicalMarker = "BEGIN canonical test-quality rules";
 
 const findAgentsFiles = (dir: string): string[] =>
@@ -30,6 +31,9 @@ const pastesPrinciples = (text: string): boolean =>
 const pastesCanonicalBlock = (text: string): boolean =>
   lineList(text).some((line) => line.includes(canonicalMarker));
 
+const pastesTestsAfter = (text: string): boolean =>
+  lineList(text).some((line) => line.includes(testsAfterLine));
+
 const overBudget = (text: string): boolean =>
   lineList(text).length >= 25 || Buffer.byteLength(text, "utf8") > 4096;
 
@@ -41,6 +45,7 @@ describe("AGENTS.md rules home check", () => {
       const text = readFileSync(file, "utf8");
       expect(pastesPrinciples(text), `${file} pastes bstack principles`).toBe(false);
       expect(pastesCanonicalBlock(text), `${file} pastes the canonical test-quality block`).toBe(false);
+      expect(pastesTestsAfter(text), `${file} asks for tests after the code`).toBe(false);
     }
   });
 
@@ -86,6 +91,7 @@ describe("AGENTS.md rules home check", () => {
     ].join("\n");
     expect(pastesPrinciples(pointers)).toBe(false);
     expect(pastesCanonicalBlock(pointers)).toBe(false);
+    expect(pastesTestsAfter(pointers)).toBe(false);
     expect(overBudget(pointers)).toBe(false);
   });
 });
