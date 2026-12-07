@@ -8,7 +8,7 @@ describe("AGENTS.md stays a short pointer file", () => {
   const agents = read("AGENTS.md");
 
   it("stays under 25 lines", () => {
-    expect(agents.split("\n").length).toBeLessThan(25);
+    expect(agents.trimEnd().split("\n").length).toBeLessThan(25);
   });
 
   it("stays under 4096 bytes", () => {
