@@ -2,7 +2,8 @@
 
 Project rules live in the docs below; keep this file to pointers.
 
-- Test quality and failing-first testing: follow the bstack `verification` skill; use the `bstack-mode` skill to pick the right bstack skill.
+- Read the canonical test-quality rules in the verification skill.
+- Follow the bstack Non-negotiables in /bstack-mode.
 - Design: `docs/design.md` is authoritative, except credential handling, which follows the AXI credential standard linked in `CONTRIBUTING.md`; do not edit the design to fit an implementation, escalate instead.
 - Commands: `npm run build`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run docs:commands -- --check`; see `CONTRIBUTING.md`.
 - Dependency pins, `axi-sdk-js` export limits, controller read-only rule, write-safety gates, output redaction, domain and request conventions, fixtures and external references: `CONTRIBUTING.md` section "Agent and architecture notes".
