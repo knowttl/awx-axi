@@ -34,8 +34,11 @@ const pastesCanonicalBlock = (text: string): boolean =>
 const pastesTestsAfter = (text: string): boolean =>
   lineList(text).some((line) => line.includes(testsAfterLine));
 
+const lineCount = (text: string): number =>
+  text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+
 const overBudget = (text: string): boolean =>
-  lineList(text).length >= 25 || Buffer.byteLength(text, "utf8") > 4096;
+  lineCount(text) >= 25 || Buffer.byteLength(text, "utf8") >= 4096;
 
 describe("AGENTS.md rules home check", () => {
   it("passes on every AGENTS.md in the repo", () => {
