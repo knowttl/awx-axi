@@ -6,7 +6,7 @@ This file is the project's committed home for project-intrinsic agent knowledge:
   Do not edit the design to fit an implementation; escalate instead.
 - `src/skill.ts` owns the shipped AWX skill; `skills/awx-axi/SKILL.md` and `.agents/skills/axi/SKILL.md` are generated copies checked by `test/skill.test.ts`.
 - Commands: `npm run build`, `npm run typecheck`, `npm run lint`, `npm test`. Scripts are in `package.json`.
-- Hosted PR test CI is not used; `.no-mistakes.yaml` declares `no_ci: true` and the local commands above are the required gate. Release automation remains in `.github/workflows/release-please.yml`.
+- Hosted PR test CI is not used; the maintainer's merge gate runs `npm run test:selective` and an independent review. Release automation remains in `.github/workflows/release-please.yml`.
 - `axi-sdk-js` and `@toon-format/toon` are pinned to exact versions on purpose (design §12): the encoder's emitted syntax is observable output, so an upgrade must be a reviewed change with a snapshot diff.
 - `axi-sdk-js@0.1.8` root-exports only `runAxiCli`, `AxiError`, `exitCodeForError`, `installSessionStartHooks`, `RESERVED_COMMANDS`, and the `update` helpers. The rendering helpers (`renderOutput`, `errorOutput`, `renderError`, `homeHeaderOutput`) and the `AxiRenderable` type are **not** importable: render by returning a value to the loop, report errors by throwing an `AxiError` at it.
 - The captain's AWX controller is read-only by standing order: read-only GETs only, and minting a token is a POST and therefore also forbidden. Never read, print, or commit any value from `~/.config/awx-axi/live-smoke.env`.
