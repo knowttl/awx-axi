@@ -34,7 +34,6 @@ Keep pull requests focused and describe the problem, resulting behavior, scope, 
 The accepted v1 design in `docs/design.md` is authoritative, except credential handling, which follows the [AXI credential standard](https://github.com/knowttl/artium-axi/blob/main/docs/credential-standard.md).
 Do not edit the design to fit an implementation; escalate instead.
 `src/skill.ts` owns the shipped AWX skill, and `skills/awx-axi/SKILL.md` and `.agents/skills/axi/SKILL.md` are generated copies checked by `test/skill.test.ts`.
-`.no-mistakes.yaml` declares `no_ci: true`, so the local commands above are the required gate.
 
 ### Dependencies
 

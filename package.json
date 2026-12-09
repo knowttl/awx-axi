@@ -26,8 +26,9 @@
     "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.test.json",
     "lint": "eslint --flag unstable_native_nodejs_ts_config .",
-    "test": "vitest run test --exclude test/live/**",
-    "test:selective": "npm run build && npm run typecheck && npm run lint && npm test && npm run docs:commands -- --check",
+    "install:ci": "npm ci --ignore-scripts",
+    "test": "vitest run test --exclude test/live/** && node --test test/gate-prepare.node-test.mjs",
+    "test:selective": "npm run install:ci && npm run build && npm run typecheck && npm run lint && npm test && npm run docs:commands -- --check",
     "test:live": "vitest run --config vitest.live.config.ts"
   },
   "dependencies": {
