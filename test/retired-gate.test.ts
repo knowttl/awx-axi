@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const GATE_NAME = /(?<![.\w/-])no-mistakes(?![\w-])/i;
+const GATE_NAME = /(?<![\w/-])no-mistakes(?![\w-])/i;
 
 function markdownUnder(root: string, dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
