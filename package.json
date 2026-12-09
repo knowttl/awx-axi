@@ -22,7 +22,7 @@
   },
   "scripts": {
     "build": "node scripts/check-output.mjs && tsc -p tsconfig.json",
-    "docs:commands": "node scripts/command-reference.ts",
+    "docs:commands": "node --experimental-transform-types --disable-warning=ExperimentalWarning scripts/command-reference.ts",
     "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.test.json",
     "lint": "eslint --flag unstable_native_nodejs_ts_config .",

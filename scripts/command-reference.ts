@@ -1,6 +1,18 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import process from "node:process";
-import { DOMAINS, main } from "../dist/cli.js";
+import { register } from "node:module";
+import type * as Cli from "../src/cli.js";
+
+const hooks = `export async function resolve(specifier, context, next) {
+  try {
+    return await next(specifier, context);
+  } catch (error) {
+    if (specifier.endsWith(".js")) return next(specifier.slice(0, -3) + ".ts", context);
+    throw error;
+  }
+}`;
+register(`data:text/javascript,${encodeURIComponent(hooks)}`, import.meta.url);
+const { DOMAINS, main } = (await import(new URL("../src/cli.ts", import.meta.url).href)) as typeof Cli;
 
 process.argv[1] = "dist/bin/awx-axi.js";
 const core = ["auth", "doctor", "config", "profile", "setup", "update"];
