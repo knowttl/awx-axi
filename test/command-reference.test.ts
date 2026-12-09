@@ -1,21 +1,11 @@
-import { execFile } from "node:child_process";
-import process from "node:process";
-import { promisify } from "node:util";
-import { beforeAll, describe, expect, it } from "vitest";
-
-const run = promisify(execFile);
-let failure: string | undefined;
-
-beforeAll(async () => {
-  try {
-    await run(process.execPath, ["--experimental-transform-types", "--disable-warning=ExperimentalWarning", "scripts/command-reference.ts", "--check"], { encoding: "utf8" });
-  } catch (error) {
-    failure = error instanceof Error ? error.message : String(error);
-  }
-});
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { DOMAINS, main } from "../src/cli.js";
+import { renderReference } from "../scripts/command-reference-render.js";
 
 describe("command reference", () => {
-  it("docs/commands.md is fresh against the built CLI registry", () => {
-    expect(failure).toBeUndefined();
+  it("docs/commands.md matches the registry rendered in process on any supported Node", async () => {
+    const rendered = await renderReference(DOMAINS, main);
+    expect(readFileSync("docs/commands.md", "utf8")).toBe(rendered);
   });
 });
