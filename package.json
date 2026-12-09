@@ -22,14 +22,14 @@
   },
   "scripts": {
     "build": "node scripts/check-output.mjs && tsc -p tsconfig.json",
-    "docs:commands": "node scripts/command-reference.ts",
+    "docs:commands": "node --experimental-transform-types --disable-warning=ExperimentalWarning scripts/command-reference.ts",
     "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.test.json",
     "lint": "eslint --flag unstable_native_nodejs_ts_config .",
     "install:ci": "npm ci --ignore-scripts",
     "test": "vitest run test --exclude test/live/** && node --test test/gate-prepare.node-test.mjs",
     "test:selective": "npm run install:ci && npm run build && npm run typecheck && npm run lint && npm test && npm run docs:commands -- --check",
-    "test:live": "vitest run --dir test/live"
+    "test:live": "vitest run --config vitest.live.config.ts"
   },
   "dependencies": {
     "@toon-format/toon": "2.3.1",
