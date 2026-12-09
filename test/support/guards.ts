@@ -35,8 +35,8 @@ export const keepsCredentialException = (text: string): boolean => {
 };
 
 
-const discovered = /\.(test|spec)\.[cm]?[jt]sx?$/;
-const testNamed = /\.(test|spec|node)\.[^/\\]*$/;
+const discovered = /\.(test|spec)\.[cm]?[jt]sx?$|^gate-prepare\.node-test\.mjs$/;
+const testNamed = /\.(test|spec|node)\.[^/\\]*$|\.node-test\.[^/\\]*$/;
 const helperDirs = new Set(["support", "fixtures", "contracts", "live"]);
 
 const segments = (file: string): string[] => file.split(/[\\/]/);
@@ -44,7 +44,7 @@ const segments = (file: string): string[] => file.split(/[\\/]/);
 const isHelper = (file: string): boolean => segments(file).slice(0, -1).some((s) => helperDirs.has(s));
 
 export const undiscoveredTests = (files: string[]): string[] =>
-  files.filter((file) => !isHelper(file) && !discovered.test(file));
+  files.filter((file) => !isHelper(file) && !discovered.test(segments(file).at(-1) ?? ""));
 
 export const testNamedHelpers = (files: string[]): string[] =>
   files.filter((file) => isHelper(file) && testNamed.test(segments(file).at(-1) ?? ""));

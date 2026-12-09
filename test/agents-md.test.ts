@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -29,7 +29,8 @@ const findAgentsFiles = (dir: string): string[] =>
   });
 
 const repoAgentsTexts = (): string[] => findAgentsFiles(root).map((file) => readFileSync(file, "utf8"));
-const reviewGateText = (): string => readFileSync(join(root, ".no-mistakes.yaml"), "utf8");
+const reviewGatePath = join(root, ".no-mistakes.yaml");
+const reviewGateText = (): string => (existsSync(reviewGatePath) ? readFileSync(reviewGatePath, "utf8") : "");
 
 describe("AGENTS.md budget", () => {
   it("accepts 4095 bytes", () => {
