@@ -35,7 +35,7 @@ export const keepsCredentialException = (text: string): boolean => {
 };
 
 
-const discovered = /\.(test|spec)\.[cm]?[jt]sx?$|^gate-prepare\.node-test\.mjs$/;
+const discovered = /\.(test|spec)\.[cm]?[jt]sx?$|\.node-test\.mjs$/;
 const testNamed = /\.(test|spec|node)\.[^/\\]*$|\.node-test\.[^/\\]*$/;
 const helperDirs = new Set(["support", "fixtures", "contracts", "live"]);
 

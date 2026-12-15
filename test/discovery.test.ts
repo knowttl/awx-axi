@@ -24,8 +24,8 @@ describe("test discovery", () => {
     ).toEqual(["support/scratch.node.ts", "fixtures/a.test.json", "contracts/b.spec.ts"]);
   });
 
-  it("accepts the node test file the command runs and rejects other node-test files", () => {
-    expect(undiscoveredTests(["gate-prepare.node-test.mjs", "other.node-test.mjs"])).toEqual(["other.node-test.mjs"]);
+  it("accepts every node-test file the command globs and rejects node-test files in helper folders", () => {
+    expect(undiscoveredTests(["gate-prepare.node-test.mjs", "other.node-test.mjs", "scratch.node-test.js"])).toEqual(["scratch.node-test.js"]);
     expect(testNamedHelpers(["support/x.node-test.mjs"])).toEqual(["support/x.node-test.mjs"]);
   });
 
