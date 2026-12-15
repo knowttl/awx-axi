@@ -18,6 +18,9 @@ To publish an existing release tag, run the `release-please` workflow manually w
 The workflow builds that tag and publishes it to npm with trusted publishing and provenance.
 
 The default test suite uses offline transports and synthetic fixtures and excludes `test/live/`.
+`npm test` fails when any discovered test is skipped, pending, todo or focused (`.only`), including colocated tests under `src/` and the Node test in `test/`.
+Vitest enforces this through `vitest.config.ts` (`allowOnly: false` plus `scripts/vitest-strict-reporter.ts`) and Node through `scripts/node-test-strict-reporter.mjs`.
+A name-filtered local run such as `npx vitest run -t <name>` skips by design and still passes.
 The installed-package tests in `test/package.test.ts` install a packed tarball with `npm install --prefer-offline`, reusing cached dependencies but permitting registry access when needed.
 An empty npm cache therefore requires registry access for `npm test`.
 Run tests with temporary HOME, XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_CACHE_HOME, APPDATA, and LOCALAPPDATA directories so existing local profiles and legacy files cannot affect fixture tests.
