@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const VITEST_BIN = join(ROOT, "node_modules", "vitest", "vitest.mjs");
-const NODE_REPORTER = join(ROOT, "scripts", "node-test-strict-reporter.mjs");
+const NODE_RUNNER = join(ROOT, "scripts", "run-node-tests.mjs");
 const roots: string[] = [];
 const SPAWN_TIMEOUT = 60_000;
 
@@ -43,7 +43,7 @@ function runVitest(files: Record<string, string>, extra: string[] = [], env: Nod
 
 function runNodeTests(files: Record<string, string>, extra: string[] = []) {
   const root = fixture(files);
-  const run = spawnSync(process.execPath, ["--test", `--test-reporter=${NODE_REPORTER}`, ...extra], {
+  const run = spawnSync(process.execPath, [NODE_RUNNER, ...extra], {
     cwd: root,
     env: childEnv(),
     encoding: "utf8",
@@ -94,7 +94,16 @@ describe("node test runs reject skipped, todo and focused tests", { timeout: SPA
   const head = `import { test } from "node:test";\ntest("kept", () => {});\n`;
 
   it("passes when every test runs", () => {
-    expect(runNodeTests({ "a.node-test.mjs": head }, ["a.node-test.mjs"]).status).toBe(0);
+    expect(runNodeTests({ "test/a.node-test.mjs": head }).status).toBe(0);
+  });
+
+  it("discovers node tests under src/, test/ and scripts/ by concrete path", () => {
+    const seeded = head + `test.skip("seeded", () => {});\n`;
+    for (const file of ["src/deep/a.node-test.mjs", "test/a.node-test.mjs", "scripts/a.node-test.mjs"]) {
+      const { status, output } = runNodeTests({ [file]: seeded });
+      expect(status).toBe(1);
+      expect(output).toContain("seeded: skipped");
+    }
   });
 
   it.each([
@@ -105,15 +114,14 @@ describe("node test runs reject skipped, todo and focused tests", { timeout: SPA
     ["only option", `test("seeded", { only: true }, () => {});\n`, "focused test (only) is not allowed"],
     ["test.only", `test.only("seeded", () => {});\n`, "focused test (only) is not allowed"],
   ])("fails %s", (_name, seeded, message) => {
-    const { status, output } = runNodeTests({ "a.node-test.mjs": head + seeded }, ["a.node-test.mjs"]);
+    const { status, output } = runNodeTests({ "test/a.node-test.mjs": head + seeded });
     expect(status).toBe(1);
     expect(output).toContain(message);
   });
 
   it("keeps a name-filtered local run green", () => {
-    const { status } = runNodeTests({ "a.node-test.mjs": head + `test("other", () => {});\n` }, [
+    const { status } = runNodeTests({ "test/a.node-test.mjs": head + `test("other", () => {});\n` }, [
       "--test-name-pattern=kept",
-      "a.node-test.mjs",
     ]);
     expect(status).toBe(0);
   });
@@ -122,19 +130,9 @@ describe("node test runs reject skipped, todo and focused tests", { timeout: SPA
 describe("full validation wiring", () => {
   const scripts = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts;
 
-  it("discovers every node test file with the strict reporter", () => {
-    const nodeTests = (dir: string): string[] =>
-      readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-        if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") return [];
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) return nodeTests(path);
-        return /\.node-test\.mjs$/.test(entry.name) ? [path.slice(ROOT.length + 1)] : [];
-      });
-    const files = nodeTests(ROOT);
-    expect(files.length).toBeGreaterThan(0);
-    expect(scripts["test"]).toContain("--test-reporter=./scripts/node-test-strict-reporter.mjs");
-    expect(scripts["test"]).toContain('"{src,test,scripts}/**/*.node-test.mjs"');
-    for (const file of files) expect(file).toMatch(/^(src|test|scripts)\//);
+  it("runs node tests through a runner that passes concrete paths, not a glob", () => {
+    expect(scripts["test"]).toContain("node scripts/run-node-tests.mjs");
+    expect(scripts["test"]).not.toMatch(/[*{}?]/);
   });
 
   it("runs the full suite from test:selective with no name filter or path restriction", () => {
