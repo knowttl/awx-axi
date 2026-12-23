@@ -307,6 +307,7 @@ export const fakeDomain: Domain = defineDomain({
     },
     {
       name: "launch",
+      effect: "write",
       help: "gadget launch <id|name> [--limit <hosts>]",
       flags: [
         { name: "limit", description: "host pattern", takesValue: true },
@@ -319,6 +320,7 @@ export const fakeDomain: Domain = defineDomain({
     },
     {
       name: "cancel",
+      effect: "write",
       help: "gadget cancel <id>",
       flags: [],
       positionals: { names: ["<id>"], required: 1 },
@@ -328,6 +330,7 @@ export const fakeDomain: Domain = defineDomain({
     },
     {
       name: "sync",
+      effect: "write",
       help: "gadget sync <id>",
       flags: [],
       positionals: { names: ["<id>"], required: 1 },

@@ -1,0 +1,885 @@
+{
+  "commands": [
+    {
+      "command": "auth login",
+      "effect": "write"
+    },
+    {
+      "command": "auth status",
+      "effect": "read"
+    },
+    {
+      "command": "auth logout",
+      "effect": "write"
+    },
+    {
+      "command": "doctor",
+      "effect": "read"
+    },
+    {
+      "command": "config path",
+      "effect": "local"
+    },
+    {
+      "command": "profile list",
+      "effect": "local"
+    },
+    {
+      "command": "setup hooks",
+      "effect": "local"
+    },
+    {
+      "command": "update",
+      "effect": "local"
+    },
+    {
+      "command": "job list",
+      "effect": "read"
+    },
+    {
+      "command": "job show",
+      "effect": "read"
+    },
+    {
+      "command": "job stdout",
+      "effect": "read"
+    },
+    {
+      "command": "job events",
+      "effect": "read"
+    },
+    {
+      "command": "job hosts",
+      "effect": "read"
+    },
+    {
+      "command": "job launch",
+      "effect": "write"
+    },
+    {
+      "command": "job cancel",
+      "effect": "write"
+    },
+    {
+      "command": "job relaunch",
+      "effect": "write"
+    },
+    {
+      "command": "job watch",
+      "effect": "read"
+    },
+    {
+      "command": "template object-roles",
+      "effect": "read"
+    },
+    {
+      "command": "template credential-add",
+      "effect": "write"
+    },
+    {
+      "command": "template credential-remove",
+      "effect": "write"
+    },
+    {
+      "command": "template instance-group-add",
+      "effect": "write"
+    },
+    {
+      "command": "template instance-group-remove",
+      "effect": "write"
+    },
+    {
+      "command": "template label-add",
+      "effect": "write"
+    },
+    {
+      "command": "template label-remove",
+      "effect": "write"
+    },
+    {
+      "command": "template notification-add",
+      "effect": "write"
+    },
+    {
+      "command": "template notification-remove",
+      "effect": "write"
+    },
+    {
+      "command": "template create",
+      "effect": "write"
+    },
+    {
+      "command": "template edit",
+      "effect": "write"
+    },
+    {
+      "command": "template delete",
+      "effect": "write"
+    },
+    {
+      "command": "template copy",
+      "effect": "write"
+    },
+    {
+      "command": "template list",
+      "effect": "read"
+    },
+    {
+      "command": "template show",
+      "effect": "read"
+    },
+    {
+      "command": "template survey",
+      "effect": "read"
+    },
+    {
+      "command": "template launch",
+      "effect": "write"
+    },
+    {
+      "command": "workflow object-roles",
+      "effect": "read"
+    },
+    {
+      "command": "workflow node-create",
+      "effect": "write"
+    },
+    {
+      "command": "workflow node-edit",
+      "effect": "write"
+    },
+    {
+      "command": "workflow node-delete",
+      "effect": "write"
+    },
+    {
+      "command": "workflow node-link",
+      "effect": "write"
+    },
+    {
+      "command": "workflow node-unlink",
+      "effect": "write"
+    },
+    {
+      "command": "workflow node-credential-add",
+      "effect": "write"
+    },
+    {
+      "command": "workflow node-credential-remove",
+      "effect": "write"
+    },
+    {
+      "command": "workflow node-label-add",
+      "effect": "write"
+    },
+    {
+      "command": "workflow node-label-remove",
+      "effect": "write"
+    },
+    {
+      "command": "workflow node-instance-group-add",
+      "effect": "write"
+    },
+    {
+      "command": "workflow node-instance-group-remove",
+      "effect": "write"
+    },
+    {
+      "command": "workflow node-add-approval",
+      "effect": "write"
+    },
+    {
+      "command": "workflow notification-add",
+      "effect": "write"
+    },
+    {
+      "command": "workflow notification-remove",
+      "effect": "write"
+    },
+    {
+      "command": "workflow label-add",
+      "effect": "write"
+    },
+    {
+      "command": "workflow label-remove",
+      "effect": "write"
+    },
+    {
+      "command": "workflow copy",
+      "effect": "write"
+    },
+    {
+      "command": "workflow create",
+      "effect": "write"
+    },
+    {
+      "command": "workflow edit",
+      "effect": "write"
+    },
+    {
+      "command": "workflow delete",
+      "effect": "write"
+    },
+    {
+      "command": "workflow list",
+      "effect": "read"
+    },
+    {
+      "command": "workflow show",
+      "effect": "read"
+    },
+    {
+      "command": "workflow survey",
+      "effect": "read"
+    },
+    {
+      "command": "workflow launch",
+      "effect": "write"
+    },
+    {
+      "command": "workflow nodes",
+      "effect": "read"
+    },
+    {
+      "command": "workflow template-nodes",
+      "effect": "read"
+    },
+    {
+      "command": "workflow template-node",
+      "effect": "read"
+    },
+    {
+      "command": "organization create",
+      "effect": "write"
+    },
+    {
+      "command": "organization edit",
+      "effect": "write"
+    },
+    {
+      "command": "organization delete",
+      "effect": "write"
+    },
+    {
+      "command": "organization notification-add",
+      "effect": "write"
+    },
+    {
+      "command": "organization notification-remove",
+      "effect": "write"
+    },
+    {
+      "command": "organization user-add",
+      "effect": "write"
+    },
+    {
+      "command": "organization user-remove",
+      "effect": "write"
+    },
+    {
+      "command": "organization admin-add",
+      "effect": "write"
+    },
+    {
+      "command": "organization admin-remove",
+      "effect": "write"
+    },
+    {
+      "command": "organization team-add",
+      "effect": "write"
+    },
+    {
+      "command": "organization team-remove",
+      "effect": "write"
+    },
+    {
+      "command": "organization instance-group-add",
+      "effect": "write"
+    },
+    {
+      "command": "organization instance-group-remove",
+      "effect": "write"
+    },
+    {
+      "command": "organization execution-environment-add",
+      "effect": "write"
+    },
+    {
+      "command": "organization execution-environment-remove",
+      "effect": "write"
+    },
+    {
+      "command": "organization notification-template-add",
+      "effect": "write"
+    },
+    {
+      "command": "organization notification-template-remove",
+      "effect": "write"
+    },
+    {
+      "command": "organization galaxy-credential-add",
+      "effect": "write"
+    },
+    {
+      "command": "organization galaxy-credential-remove",
+      "effect": "write"
+    },
+    {
+      "command": "organization list",
+      "effect": "read"
+    },
+    {
+      "command": "organization show",
+      "effect": "read"
+    },
+    {
+      "command": "system-job-template launch",
+      "effect": "write"
+    },
+    {
+      "command": "system-job-template list",
+      "effect": "read"
+    },
+    {
+      "command": "system-job-template show",
+      "effect": "read"
+    },
+    {
+      "command": "system-job cancel",
+      "effect": "write"
+    },
+    {
+      "command": "system-job list",
+      "effect": "read"
+    },
+    {
+      "command": "system-job show",
+      "effect": "read"
+    },
+    {
+      "command": "system-job events",
+      "effect": "read"
+    },
+    {
+      "command": "system-job notifications",
+      "effect": "read"
+    },
+    {
+      "command": "credential object-roles",
+      "effect": "read"
+    },
+    {
+      "command": "credential copy",
+      "effect": "write"
+    },
+    {
+      "command": "credential create",
+      "effect": "write"
+    },
+    {
+      "command": "credential edit",
+      "effect": "write"
+    },
+    {
+      "command": "credential delete",
+      "effect": "write"
+    },
+    {
+      "command": "credential list",
+      "effect": "read"
+    },
+    {
+      "command": "credential show",
+      "effect": "read"
+    },
+    {
+      "command": "approval list",
+      "effect": "read"
+    },
+    {
+      "command": "approval show",
+      "effect": "read"
+    },
+    {
+      "command": "approval approve",
+      "effect": "write"
+    },
+    {
+      "command": "approval deny",
+      "effect": "write"
+    },
+    {
+      "command": "ad-hoc launch",
+      "effect": "write"
+    },
+    {
+      "command": "ad-hoc list",
+      "effect": "read"
+    },
+    {
+      "command": "ad-hoc show",
+      "effect": "read"
+    },
+    {
+      "command": "ad-hoc events",
+      "effect": "read"
+    },
+    {
+      "command": "ad-hoc stdout",
+      "effect": "read"
+    },
+    {
+      "command": "project copy",
+      "effect": "write"
+    },
+    {
+      "command": "project notification-add",
+      "effect": "write"
+    },
+    {
+      "command": "project notification-remove",
+      "effect": "write"
+    },
+    {
+      "command": "project create",
+      "effect": "write"
+    },
+    {
+      "command": "project edit",
+      "effect": "write"
+    },
+    {
+      "command": "project delete",
+      "effect": "write"
+    },
+    {
+      "command": "project list",
+      "effect": "read"
+    },
+    {
+      "command": "project show",
+      "effect": "read"
+    },
+    {
+      "command": "project playbooks",
+      "effect": "read"
+    },
+    {
+      "command": "project updates",
+      "effect": "read"
+    },
+    {
+      "command": "project roles",
+      "effect": "read"
+    },
+    {
+      "command": "project sync",
+      "effect": "write"
+    },
+    {
+      "command": "inventory host-bulk-create",
+      "effect": "write"
+    },
+    {
+      "command": "inventory host-bulk-delete",
+      "effect": "write"
+    },
+    {
+      "command": "inventory group-create",
+      "effect": "write"
+    },
+    {
+      "command": "inventory group-edit",
+      "effect": "write"
+    },
+    {
+      "command": "inventory group-delete",
+      "effect": "write"
+    },
+    {
+      "command": "inventory group-add-host",
+      "effect": "write"
+    },
+    {
+      "command": "inventory group-remove-host",
+      "effect": "write"
+    },
+    {
+      "command": "inventory group-add-child",
+      "effect": "write"
+    },
+    {
+      "command": "inventory group-remove-child",
+      "effect": "write"
+    },
+    {
+      "command": "inventory source-create",
+      "effect": "write"
+    },
+    {
+      "command": "inventory source-edit",
+      "effect": "write"
+    },
+    {
+      "command": "inventory source-delete",
+      "effect": "write"
+    },
+    {
+      "command": "inventory source-credential-add",
+      "effect": "write"
+    },
+    {
+      "command": "inventory source-credential-remove",
+      "effect": "write"
+    },
+    {
+      "command": "inventory source-notification-add",
+      "effect": "write"
+    },
+    {
+      "command": "inventory source-notification-remove",
+      "effect": "write"
+    },
+    {
+      "command": "inventory create",
+      "effect": "write"
+    },
+    {
+      "command": "inventory edit",
+      "effect": "write"
+    },
+    {
+      "command": "inventory delete",
+      "effect": "write"
+    },
+    {
+      "command": "inventory sync",
+      "effect": "write"
+    },
+    {
+      "command": "inventory host-create",
+      "effect": "write"
+    },
+    {
+      "command": "inventory host-edit",
+      "effect": "write"
+    },
+    {
+      "command": "inventory host-delete",
+      "effect": "write"
+    },
+    {
+      "command": "inventory list",
+      "effect": "read"
+    },
+    {
+      "command": "inventory show",
+      "effect": "read"
+    },
+    {
+      "command": "inventory groups",
+      "effect": "read"
+    },
+    {
+      "command": "inventory hosts",
+      "effect": "read"
+    },
+    {
+      "command": "inventory sources",
+      "effect": "read"
+    },
+    {
+      "command": "inventory updates",
+      "effect": "read"
+    },
+    {
+      "command": "inventory constructed-list",
+      "effect": "read"
+    },
+    {
+      "command": "inventory constructed-show",
+      "effect": "read"
+    },
+    {
+      "command": "host inspect",
+      "effect": "read"
+    },
+    {
+      "command": "host list",
+      "effect": "read"
+    },
+    {
+      "command": "host show",
+      "effect": "read"
+    },
+    {
+      "command": "group list",
+      "effect": "read"
+    },
+    {
+      "command": "group show",
+      "effect": "read"
+    },
+    {
+      "command": "inventory-source list",
+      "effect": "read"
+    },
+    {
+      "command": "inventory-source show",
+      "effect": "read"
+    },
+    {
+      "command": "schedule credential-add",
+      "effect": "write"
+    },
+    {
+      "command": "schedule credential-remove",
+      "effect": "write"
+    },
+    {
+      "command": "schedule label-add",
+      "effect": "write"
+    },
+    {
+      "command": "schedule label-remove",
+      "effect": "write"
+    },
+    {
+      "command": "schedule instance-group-add",
+      "effect": "write"
+    },
+    {
+      "command": "schedule instance-group-remove",
+      "effect": "write"
+    },
+    {
+      "command": "schedule create",
+      "effect": "write"
+    },
+    {
+      "command": "schedule edit",
+      "effect": "write"
+    },
+    {
+      "command": "schedule delete",
+      "effect": "write"
+    },
+    {
+      "command": "schedule list",
+      "effect": "read"
+    },
+    {
+      "command": "schedule show",
+      "effect": "read"
+    },
+    {
+      "command": "execution-environment create",
+      "effect": "write"
+    },
+    {
+      "command": "execution-environment edit",
+      "effect": "write"
+    },
+    {
+      "command": "execution-environment delete",
+      "effect": "write"
+    },
+    {
+      "command": "execution-environment copy",
+      "effect": "write"
+    },
+    {
+      "command": "execution-environment list",
+      "effect": "read"
+    },
+    {
+      "command": "execution-environment show",
+      "effect": "read"
+    },
+    {
+      "command": "user token-create",
+      "effect": "write"
+    },
+    {
+      "command": "user token-revoke",
+      "effect": "write"
+    },
+    {
+      "command": "user create",
+      "effect": "write"
+    },
+    {
+      "command": "user edit",
+      "effect": "write"
+    },
+    {
+      "command": "user delete",
+      "effect": "write"
+    },
+    {
+      "command": "user list",
+      "effect": "read"
+    },
+    {
+      "command": "user show",
+      "effect": "read"
+    },
+    {
+      "command": "notification list",
+      "effect": "read"
+    },
+    {
+      "command": "notification show",
+      "effect": "read"
+    },
+    {
+      "command": "notification-template create",
+      "effect": "write"
+    },
+    {
+      "command": "notification-template edit",
+      "effect": "write"
+    },
+    {
+      "command": "notification-template delete",
+      "effect": "write"
+    },
+    {
+      "command": "notification-template test",
+      "effect": "write"
+    },
+    {
+      "command": "notification-template copy",
+      "effect": "write"
+    },
+    {
+      "command": "notification-template list",
+      "effect": "read"
+    },
+    {
+      "command": "notification-template show",
+      "effect": "read"
+    },
+    {
+      "command": "activity-stream list",
+      "effect": "read"
+    },
+    {
+      "command": "activity-stream show",
+      "effect": "read"
+    },
+    {
+      "command": "team user-add",
+      "effect": "write"
+    },
+    {
+      "command": "team user-remove",
+      "effect": "write"
+    },
+    {
+      "command": "team credential-create",
+      "effect": "write"
+    },
+    {
+      "command": "team create",
+      "effect": "write"
+    },
+    {
+      "command": "team edit",
+      "effect": "write"
+    },
+    {
+      "command": "team delete",
+      "effect": "write"
+    },
+    {
+      "command": "team list",
+      "effect": "read"
+    },
+    {
+      "command": "team show",
+      "effect": "read"
+    },
+    {
+      "command": "team users",
+      "effect": "read"
+    },
+    {
+      "command": "team projects",
+      "effect": "read"
+    },
+    {
+      "command": "team credentials",
+      "effect": "read"
+    },
+    {
+      "command": "team roles",
+      "effect": "read"
+    },
+    {
+      "command": "team object-roles",
+      "effect": "read"
+    },
+    {
+      "command": "team access-list",
+      "effect": "read"
+    },
+    {
+      "command": "role grant",
+      "effect": "write"
+    },
+    {
+      "command": "role revoke",
+      "effect": "write"
+    },
+    {
+      "command": "role list",
+      "effect": "read"
+    },
+    {
+      "command": "role show",
+      "effect": "read"
+    },
+    {
+      "command": "role parents",
+      "effect": "read"
+    },
+    {
+      "command": "role children",
+      "effect": "read"
+    },
+    {
+      "command": "role users",
+      "effect": "read"
+    },
+    {
+      "command": "role teams",
+      "effect": "read"
+    },
+    {
+      "command": "api get",
+      "effect": "read",
+      "method": "GET"
+    },
+    {
+      "command": "api post",
+      "effect": "write",
+      "method": "POST"
+    },
+    {
+      "command": "api put",
+      "effect": "write",
+      "method": "PUT"
+    },
+    {
+      "command": "api patch",
+      "effect": "write",
+      "method": "PATCH"
+    },
+    {
+      "command": "api delete",
+      "effect": "write",
+      "method": "DELETE"
+    }
+  ]
+}

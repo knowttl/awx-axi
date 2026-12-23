@@ -37,11 +37,20 @@ Read the preview before confirming either action.
 
 `api post|put|patch|delete` send immediately without a preview when read-only mode is off and skip the configuration, deletion and security gates.
 These commands reject `--confirm` and `--dry-run` as unknown flags.
-Raw writes refuse `bulk/job_launch/`.
+`api post bulk/job_launch/` starts every listed job at once inside one workflow job, which users without admin rights may not see in the AWX job list.
+The response carries a `warning` saying so, and AWX's own permissions decide which jobs may launch.
+The credential-password rule below also applies to each entry in its `jobs` list.
 For `api post`, `api put` and `api patch`, supply any request body as a JSON object in a private `0600` file passed with `--body-file`.
 `api delete` takes only a path.
 For launch routes, ad hoc command creation, and relaunch of jobs or ad hoc commands, a body with `credential_passwords` or a top-level launch password field also requires `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
 See [credentials and data flow](#credentials-and-data-flow) for journal coverage.
+
+## Command effects
+
+`command-effects.json` lists every command with an `effect` of `read`, `write` or `local`, and the raw `api` commands also carry their HTTP `method`.
+It is generated from the command registry by `npm run docs:commands`, and the check fails when it is stale.
+A dedicated command that takes `--confirm` or `--dry-run` is a write, and a command may also declare `effect: "write"` in its definition.
+A command labelled `read` is refused before anything is sent if it ever declares a write, so a label can never call a write a read.
 
 ## Permissions
 

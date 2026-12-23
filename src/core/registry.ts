@@ -239,6 +239,8 @@ export function* delay(ms: number): Plan<void> {
 export interface PlanRunner {
   readonly transport: AwxTransport;
   readonly sleep?: (ms: number) => Promise<void>;
+  /** Set for a read-labelled command, whose plan must never declare a write. */
+  readonly readCommand?: string;
 }
 
 /** Execute a declared plan against the seam. The only place requests are issued. */
@@ -250,6 +252,9 @@ export async function runPlan<T>(
 
   while (!step.done) {
     const request = step.value;
+    if (request.kind === "write" && runner.readCommand !== undefined) {
+      throw new Error(`\`${runner.readCommand}\` is labelled read but declared a ${request.method ?? "POST"}; label it write`);
+    }
     if (request.kind === "write") registerSensitiveValues(request.body);
     let result: RequestResult;
     try {
@@ -342,8 +347,13 @@ export interface SubcommandInput {
   readonly context: DomainContext;
 }
 
+/** What a command may do to the controller, published in `command-effects.json`. */
+export type CommandEffect = "read" | "write";
+
 export interface SubcommandSpec {
   readonly name: string;
+  /** Required when the command writes without `--confirm` or `--dry-run`; see `subcommandEffect`. */
+  readonly effect?: CommandEffect;
   /** Concise per-subcommand `--help`: flags, arguments, and 2-3 examples (§10 of the AXI skill). */
   readonly help: string;
   readonly flags: readonly FlagSpec[];
@@ -376,6 +386,15 @@ export interface Domain {
 }
 
 export type DomainSpec = Omit<Domain, "run">;
+
+/**
+ * Every mutating dedicated command previews with `--dry-run` and executes with
+ * `--confirm`, so those flags mark a write. `runPlan` refuses any write from a
+ * command this labels read, so the label can never call a write a read.
+ */
+export function subcommandEffect(spec: Pick<SubcommandSpec, "effect" | "flags">): CommandEffect {
+  return spec.effect ?? (spec.flags.some((flag) => flag.name === "confirm" || flag.name === "dry-run") ? "write" : "read");
+}
 
 /**
  * Build the `run` a domain registers, so subcommand dispatch, flag validation,
@@ -428,6 +447,7 @@ export function defineDomain(spec: DomainSpec): Domain {
         {
           transport: context.createTransport(),
           ...(context.sleep === undefined ? {} : { sleep: context.sleep }),
+          ...(subcommandEffect(subcommand) === "read" ? { readCommand: `${spec.name} ${subcommand.name}` } : {}),
         },
       );
     },

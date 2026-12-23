@@ -15,6 +15,7 @@
   "files": [
     "dist",
     "axi-credential.schema.json",
+    "command-effects.json",
     "README.md"
   ],
   "engines": {

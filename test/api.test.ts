@@ -318,13 +318,36 @@ describe("api domain", () => {
     });
   });
 
-  it.each(["bulk/job_launch/", "Bulk/Job_Launch", "v2/bulk/job_launch/", "v2/%62ulk/job_launch/"])("refuses writes to %s because bulk job launch is excluded", async (path) => {
-    for (const verb of ["post", "put", "patch", "delete"]) {
-      const run = await runCli(["api", verb, path]);
-      expect(run.exitCode).toBe(2);
-      expect(run.stdout).toContain("bulk job launch is excluded");
+  it.each(["bulk/job_launch/", "Bulk/Job_Launch", "v2/bulk/job_launch/", "v2/%62ulk/job_launch/"])("sends POST %s with a bulk launch warning", async (path) => {
+    await withBody('{"jobs":[{"unified_job_template":7},{"unified_job_template":8}]}', async (file) => {
+      const run = await runCli(["api", "post", path, "--body-file", file], { script: [{ status: 201, body: { id: 90, type: "workflow_job" } }] });
+      expect(run.exitCode).toBe(0);
+      expect(run.transport.requests).toEqual([{ method: "POST", route: path, query: {}, body: { jobs: [{ unified_job_template: 7 }, { unified_job_template: 8 }] }, tag: "passthrough" }]);
+      expect(run.stdout).toContain("status: 201");
+      expect(run.stdout).toContain("starts every listed job at once inside one workflow job");
+    });
+  });
+
+  it("passes on the controller's refusal of a bulk launch", async () => {
+    await withBody('{"jobs":[{"unified_job_template":7}]}', async (file) => {
+      const run = await runCli(["api", "post", "bulk/job_launch/", "--body-file", file], { script: [{ status: 403, body: { detail: "You do not have permission to perform this action." } }] });
+      expect(run.exitCode).toBe(1);
+      expect(run.transport.requests).toHaveLength(1);
+      expect(run.stdout).toContain("You do not have permission to perform this action.");
+    });
+  });
+
+  it("refuses a bulk launch in read-only mode and credential passwords inside bulk jobs without the switch", async () => {
+    await withBody('{"jobs":[{"unified_job_template":7}]}', async (file) => {
+      const run = await runCli(["api", "post", "bulk/job_launch/", "--body-file", file], { env: { AWX_AXI_READ_ONLY: "1" } });
+      expect(run.stdout).toContain("READ_ONLY_VIOLATION");
       expect(run.transport.requests).toEqual([]);
-    }
+    });
+    await withBody('{"jobs":[{"unified_job_template":7,"credential_passwords":{"ssh_password":"hunter2"}}]}', async (file) => {
+      const run = await runCli(["api", "post", "bulk/job_launch/", "--body-file", file]);
+      expect(run.stdout).toContain("LAUNCH_INPUT_REQUIRED");
+      expect(run.transport.requests).toEqual([]);
+    });
   });
 
   it.each([

@@ -84,6 +84,7 @@ See [agent integration](docs/agent-integration.md) for dashboard behavior and th
 Dedicated domain mutations preview by default and require `--confirm` to execute.
 `api post|put|patch|delete` send immediately.
 See the [raw API write policy](docs/safety.md#raw-api-writes) for flags and safeguards.
+[`command-effects.json`](command-effects.json) lists whether each command reads or writes, for hosts that grant reads and writes separately.
 Set `AWX_AXI_READ_ONLY=1` to block all controller writes, including raw API writes and token operations.
 `auth login` and `auth logout` act immediately and have no preview or confirmation switch.
 Credentials use environment references, private files or protected local state; never put secrets in command arguments or agent chat.

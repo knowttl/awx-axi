@@ -105,7 +105,7 @@ Use the actual resource nouns above instead of inventing CRUD commands for gener
 Use `api get <path>` only for endpoints no dedicated noun covers; paths are relative to the API root, such as `jobs/1839/`.
 `api post|put|patch|delete <path>` send immediately without a preview, `--confirm`, configuration, deletion or security gates, or a journal entry.
 `AWX_AXI_READ_ONLY=1` refuses these writes.
-Raw writes refuse `bulk/job_launch/`.
+`api post bulk/job_launch/` starts every listed job at once inside one workflow job that users without admin rights may not see in the AWX job list, and its response carries a `warning`.
 Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private `--body-file` and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
 Put request bodies in a 0600 file passed with `--body-file`.
 
