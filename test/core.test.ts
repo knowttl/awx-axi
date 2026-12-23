@@ -322,8 +322,11 @@ describe("redaction (design.md §6.4)", () => {
     ["https://a:b@one/x and svn+ssh://token@two/y", "https://***@one/x and svn+ssh://***@two/y"],
     ["https://host/path@v1?q=a", "https://host/path@v1?q=a"],
     ["https://host?q=a@b", "https://***@b"],
-    ["123://token@host", "123://***@host"],
-  ])("redacts SCM userinfo after every scheme separator: %s", (input, expected) => {
+    ["HTTPS://token@host", "HTTPS://***@host"],
+    ["https://user:$encrypted$UTF8$AES256$abc@host/repo", "https://***@host/repo"],
+    ["123://a$encrypted$b@tail", "123://a$encrypted$"],
+    ["http://user@://$encrypted$UTF8$AES256$abc@tail", "http://***@://$encrypted$"],
+  ])("redacts SCM userinfo and keeps the $encrypted$ step effective: %s", (input, expected) => {
     expect(redact(input)).toBe(expected);
   });
 

@@ -11,10 +11,11 @@ import { parse as parseYaml } from "yaml";
 /**
  * Credentials embedded in an SCM URL: `https://user:token@github.com/org/repo`.
  * Both the userinfo and the whole `user:pass` pair go, since a bare username in
- * a clone URL is often the token itself. Matching starts at `://`, not at the
- * scheme, because scanning back over a scheme-like run backtracks quadratically.
+ * a clone URL is often the token itself. The pattern finds `://` first and then
+ * looks back for the scheme, because starting at the scheme is quadratic on long
+ * alphanumeric runs. Text without a scheme is left for the `$encrypted$` step.
  */
-const SCM_CREDENTIAL = /:\/\/[^\s/@]+@/g;
+const SCM_CREDENTIAL = /:\/\/(?<=[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi;
 
 /** AWX's own marker for a value it already replaced, plus anything trailing it. */
 const ENCRYPTED = /\$encrypted\$[^\s"'&]*/g;
