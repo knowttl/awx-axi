@@ -1313,8 +1313,10 @@ awx-axi setup hooks
 
 The hook runs the home view at session start.
 The live dashboard described in §8.1 is implemented.
-`installSessionStartHooks` from `axi-sdk-js` handles all three targets, including the path-repair and
-idempotency rules AXI §7 requires.
+`src/core/hook-install.ts` runs `installSessionStartHooks` from `axi-sdk-js` in an empty temporary home to
+produce the hook command and OpenCode plugin, then applies the SDK's `computeSessionStartHookUpdate` to the
+real files, so the SDK's edit of `~/.codex/config.toml` never reaches the user.
+The SDK still provides the path-repair and idempotency rules AXI §7 requires.
 
 See [agent integration](agent-integration.md) for verified setup outcomes and dashboard failure behavior that preserves session startup.
 
