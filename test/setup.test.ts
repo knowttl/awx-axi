@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -47,29 +47,37 @@ describe("setup command (design.md §13)", () => {
     expect(text).toContain(SETUP_HELP);
   });
 
-  it.each([
-    { name: "unterminated string", content: 'model = "synthetic-private-model\n[features]\nhooks = true\n' },
-    { name: "duplicate hook key", content: 'model = "synthetic-private-model"\n[features]\nhooks = true\nhooks = false\n' },
-    { name: "hook text inside a multiline string", content: '["features"]\nhooks = false\nnote = """synthetic-private-model\n[features]\nhooks = true\n"""\n' },
-  ])("reports partial failure for unusable Codex configuration: $name", async ({ content }) => {
-    const home = mkdtempSync(join(tmpdir(), "awx-axi-codex-failure-"));
+  it.each(["missing", "existing", "invalid", "read-only", "symlinked"])("leaves a %s Codex config.toml byte for byte unchanged", async (kind) => {
+    const home = mkdtempSync(join(tmpdir(), "awx-axi-codex-config-"));
     const configPath = join(home, ".codex/config.toml");
+    const content = kind === "invalid" ? "[features\nhooks = = true\n" : 'model = "example"\n[features]\nhooks = false\n';
     const previousExitCode = process.exitCode;
-    let text = "";
+    const run = async () => {
+      let text = "";
+      process.exitCode = undefined;
+      await main({ argv: ["setup", "hooks"], stdout: { write: (chunk) => { text += chunk; } }, env: { HOME: home } });
+      expect(process.exitCode ?? 0, text).toBe(0);
+      expect(text).toContain("installed session-start hooks for Claude Code, Codex, and OpenCode");
+    };
     try {
       mkdirSync(join(home, ".codex"));
-      writeFileSync(configPath, content);
-      await main({ argv: ["setup", "hooks"], stdout: { write: (chunk) => { text += chunk; } }, env: { HOME: home } });
-      expect(process.exitCode).toBe(1);
-      expect(text).toContain("code: HOOK_INSTALL_FAILED");
-      expect(text).toContain("hooks: partial failure");
-      expect(text).toContain(configPath);
-      expect(text).toContain("installed entry could not be verified; repair configuration and retry");
-      expect(text).not.toContain("installed session-start hooks for Claude Code, Codex, and OpenCode");
-      expect(text).not.toContain("synthetic-private-model");
-      expect(readFileSync(configPath, "utf8")).toBe(content);
+      if (kind === "symlinked") {
+        writeFileSync(join(home, "shared-config.toml"), content);
+        symlinkSync(join(home, "shared-config.toml"), configPath);
+      } else if (kind !== "missing") writeFileSync(configPath, content);
+      if (kind === "read-only") chmodSync(configPath, 0o444);
+      await run();
+      const hooks = [".claude/settings.json", ".codex/hooks.json", ".config/opencode/plugins/axi-awx-axi.js"].map((path) => join(home, path));
+      const before = hooks.map((path) => [readFileSync(path, "utf8"), statSync(path).mtimeMs]);
+      await run();
+      expect(hooks.map((path) => [readFileSync(path, "utf8"), statSync(path).mtimeMs])).toEqual(before);
+      if (kind === "missing") expect(existsSync(configPath)).toBe(false);
+      else expect(readFileSync(configPath).equals(Buffer.from(content))).toBe(true);
+      if (kind === "symlinked") expect(lstatSync(configPath).isSymbolicLink()).toBe(true);
+      if (kind === "read-only") expect(statSync(configPath).mode & 0o777).toBe(0o444);
     } finally {
       process.exitCode = previousExitCode;
+      if (kind === "read-only") chmodSync(configPath, 0o644);
       rmSync(home, { recursive: true, force: true });
     }
   });

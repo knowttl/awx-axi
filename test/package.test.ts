@@ -181,7 +181,7 @@ describe("the installed package (issue #65)", () => {
     expect(paths.map((path) => readFileSync(path, "utf8"))).toEqual(before);
     expect(json(paths[0]!)).toEqual({ theme: "dark", hooks: { SessionStart: [{ hooks: [unrelated] }, { matcher: "", hooks: [{ type: "command", command: bin, timeout: 10 }] }] } });
     expect(json(paths[1]!)).toEqual({ custom: 42, hooks: { SessionStart: [{ hooks: [unrelated] }, { matcher: "", hooks: [{ type: "command", command: bin, timeout: 10 }] }] } });
-    expect(readFileSync(paths[2]!, "utf8")).toBe('model = "unrelated-model"\n[features]\nhooks = true\nweb_search = true\n');
+    expect(readFileSync(paths[2]!, "utf8")).toBe('model = "unrelated-model"\n[features]\nhooks = false\nweb_search = true\n');
     const relocated = join(home, "relocated-awx-axi");
     symlinkSync(bin, relocated);
     expect((await run(["setup", "hooks"], home, {}, relocated)).code).toBe(0);

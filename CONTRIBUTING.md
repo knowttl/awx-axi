@@ -47,7 +47,7 @@ Do not edit the design to fit an implementation; escalate instead.
 
 `axi-sdk-js` and `@toon-format/toon` are pinned to exact versions on purpose (design section 12).
 The encoder's emitted syntax is observable output, so an upgrade must be a reviewed change with a snapshot diff.
-`axi-sdk-js@0.1.8` root-exports only `runAxiCli`, `AxiError`, `exitCodeForError`, `installSessionStartHooks`, `RESERVED_COMMANDS` and the `update` helpers.
+`axi-sdk-js@0.1.8` root-exports only `runAxiCli`, `AxiError`, `exitCodeForError`, the session hook helpers such as `installSessionStartHooks` and `computeSessionStartHookUpdate`, `RESERVED_COMMANDS` and the `update` helpers.
 The rendering helpers (`renderOutput`, `errorOutput`, `renderError`, `homeHeaderOutput`) and the `AxiRenderable` type are not importable.
 Render by returning a value to the loop, and report errors by throwing an `AxiError` at it.
 

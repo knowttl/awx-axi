@@ -5,7 +5,10 @@
 Install globally before running `awx-axi setup hooks`.
 Setup installs or repairs session-start integrations for Claude Code, Codex and OpenCode; restart the agent session afterward.
 Ordinary CLI commands do not install hooks.
-Setup verifies installed entries, including the full Codex TOML document and its effective `features.hooks = true` setting, before reporting success.
+Setup verifies installed entries before reporting success.
+Setup never reads, creates or changes `~/.codex/config.toml`.
+Codex 0.124.0 and later run hooks by default, so only someone who turned hooks off needs to act: set `hooks = true` under `[features]` in that file, or `codex_hooks = true` on Codex 0.124.0 to 0.128.0.
+Every update is prepared and checked before the first write, and each file is read again just before it is written.
 If any integration fails, setup exits 1 with `HOOK_INSTALL_FAILED` and reports `setup.hooks` as `partial failure` when another integration succeeded, or `failed` when none succeeded.
 The error lists each integration's status and affected paths with safe repair guidance, without settings content or parser details.
 Repair the reported configuration syntax or write permissions, or move an unmanaged OpenCode plugin aside, then rerun `awx-axi setup hooks`.
@@ -27,7 +30,6 @@ Explicit commands retain normal error exits; use `awx-axi doctor` to diagnose ac
 There is no uninstall subcommand.
 Delete only the awx-axi-managed SessionStart entries from `~/.claude/settings.json` and `~/.codex/hooks.json`.
 Remove the managed OpenCode plugin at `~/.config/opencode/plugins/axi-awx-axi.js`.
-Setup also enables Codex hooks in `~/.codex/config.toml`; retain that setting if other hooks use it.
 These hook locations come from the pinned SDK and use the home directory supplied by the CLI, independently of skill-discovery overrides.
 
 ## Skill discovery

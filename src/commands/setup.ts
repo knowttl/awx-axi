@@ -3,13 +3,12 @@
  *
  * Install session-start hooks for Claude Code, Codex, and OpenCode.
  */
-import { installSessionStartHooks } from "axi-sdk-js";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { parse as parseToml } from "smol-toml";
 
 import { AwxAxiError, validationError } from "../core/errors.js";
+import { installHooksWithoutCodexConfig, userHookTargets } from "../core/hook-install.js";
 import { parseFlags } from "../core/flags.js";
 import type { Renderable } from "../core/registry.js";
 
@@ -52,18 +51,18 @@ export async function setupCommand(
   const execPath = resolve(options.execPath ?? process.argv[1]!);
   const targets = [
     { agent: "Claude Code", paths: [join(home, ".claude/settings.json")] },
-    { agent: "Codex", paths: [join(home, ".codex/hooks.json"), join(home, ".codex/config.toml")] },
+    { agent: "Codex", paths: [join(home, ".codex/hooks.json")] },
     { agent: "OpenCode", paths: [join(home, ".config/opencode/plugins/axi-awx-axi.js")] },
   ];
-  const errors: string[] = [];
-  installSessionStartHooks({
-    homeDir: home,
+  const errors = installHooksWithoutCodexConfig(userHookTargets(home), {
     execPath,
     marker: "awx-axi",
     binaryNames: ["awx-axi"],
     shouldInstall: () => true,
-    onError: (message) => { errors.push(message); },
-  });
+  }, undefined, true);
+  // Each agent installs independently; a write stopped early leaves later files unwritten.
+  const unwritten = (path: string) => errors.some((message) => message.endsWith("Nothing was written"))
+    || (errors.find((message) => message.startsWith("Not written: "))?.split(/, |: /).includes(path) ?? false);
 
   const integrations = targets.map(({ agent, paths }) => {
     const failures = paths.flatMap((path) => {
@@ -72,11 +71,12 @@ export async function setupCommand(
       // path and a safe correction, never the dependency's arbitrary message.
       if (error !== undefined) return [{ path, problem: error.endsWith("refusing to overwrite unmanaged OpenCode plugin")
         ? "unmanaged OpenCode plugin; move it aside before retrying"
+        : error.endsWith("changed while setup was running") ? "changed while setup was running; run setup again"
         : "could not update configuration; check syntax and write permissions" }];
+      if (unwritten(path)) return [{ path, problem: "not written because another integration failed; repair it and retry" }];
       try {
         const content = readFileSync(path, "utf8");
         const verified = path.endsWith(".json") ? verifyHookSettings(content, execPath)
-          : path.endsWith(".toml") ? verifyCodexConfig(content)
           : content.startsWith("// axi-sdk-js managed opencode plugin: awx-axi\n")
             && verifyCommand(JSON.parse(/^const command = (.+);$/m.exec(content)?.[1] ?? "null") as unknown, execPath);
         if (verified) return [];
@@ -93,7 +93,7 @@ export async function setupCommand(
     throw new AwxAxiError(
       partial ? "session-start hooks partially installed" : "session-start hook installation failed",
       "HOOK_INSTALL_FAILED",
-      ["Repair the affected paths, then run `awx-axi setup hooks` again"],
+      [...errors.filter((message) => message.startsWith("axi-sdk-js ")), "Repair the affected paths, then run `awx-axi setup hooks` again"],
       { setup: { hooks: partial ? "partial failure" : "failed", integrations } },
     );
   }
@@ -119,9 +119,4 @@ function verifyCommand(command: unknown, execPath: string): boolean {
     try { return realpathSync(join(directory, command)) === realpathSync(execPath); } catch { /* Try the next PATH entry. */ }
   }
   return false;
-}
-
-function verifyCodexConfig(content: string): boolean {
-  const { features } = parseToml(content);
-  return typeof features === "object" && features !== null && "hooks" in features && features.hooks === true;
 }
