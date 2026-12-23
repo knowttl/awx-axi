@@ -316,6 +316,24 @@ describe("redaction (design.md §6.4)", () => {
     expect(redacted).toContain("https://***@github.com/knowttl/infra-playbooks");
   });
 
+  it.each([
+    ["git+ssh://deploy@host/repo", "git+ssh://***@host/repo"],
+    ["2https://user:token@host/repo", "2https://***@host/repo"],
+    ["https://a:b@one/x and svn+ssh://token@two/y", "https://***@one/x and svn+ssh://***@two/y"],
+    ["https://host/path@v1?q=a", "https://host/path@v1?q=a"],
+    ["https://host?q=a@b", "https://***@b"],
+    ["123://token@host", "123://***@host"],
+  ])("redacts SCM userinfo after every scheme separator: %s", (input, expected) => {
+    expect(redact(input)).toBe(expected);
+  });
+
+  it("redacts SCM userinfo next to a long alphanumeric run without backtracking over it", () => {
+    const text = `${"a".repeat(100_000)} https://user:token@github.com/org/repo`;
+    const started = performance.now();
+    expect(redact(text)).toBe(`${"a".repeat(100_000)} https://***@github.com/org/repo`);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it("collapses AWX's own $encrypted$ marker to the bare marker", () => {
     expect(redact('"vault_password": "$encrypted$UTF8$AES256$abc123"')).toBe(
       '"vault_password": "$encrypted$"',

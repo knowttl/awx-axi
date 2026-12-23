@@ -11,9 +11,10 @@ import { parse as parseYaml } from "yaml";
 /**
  * Credentials embedded in an SCM URL: `https://user:token@github.com/org/repo`.
  * Both the userinfo and the whole `user:pass` pair go, since a bare username in
- * a clone URL is often the token itself.
+ * a clone URL is often the token itself. Matching starts at `://`, not at the
+ * scheme, because scanning back over a scheme-like run backtracks quadratically.
  */
-const SCM_CREDENTIAL = /([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi;
+const SCM_CREDENTIAL = /:\/\/[^\s/@]+@/g;
 
 /** AWX's own marker for a value it already replaced, plus anything trailing it. */
 const ENCRYPTED = /\$encrypted\$[^\s"'&]*/g;
@@ -62,7 +63,7 @@ export function redact(text: string): string {
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, REDACTION)
     .replace(/\bAccountKey=[^;\s]+/gi, `AccountKey=${REDACTION}`)
     .replace(/([?&]sig=)[^&\s]+/gi, `$1${REDACTION}`)
-    .replace(SCM_CREDENTIAL, `$1${REDACTION}@`)
+    .replace(SCM_CREDENTIAL, `://${REDACTION}@`)
     .replace(ENCRYPTED, "$encrypted$");
 }
 
