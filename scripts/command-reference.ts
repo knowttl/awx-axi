@@ -14,12 +14,13 @@ const hooks = `export async function resolve(specifier, context, next) {
 }`;
 register(`data:text/javascript,${encodeURIComponent(hooks)}`, import.meta.url);
 const { DOMAINS, main } = (await import(new URL("../src/cli.ts", import.meta.url).href)) as typeof Cli;
-const { renderReference } = (await import(new URL("./command-reference-render.ts", import.meta.url).href)) as typeof Render;
-const reference = await renderReference(DOMAINS, main);
+const { renderEffects, renderReference } = (await import(new URL("./command-reference-render.ts", import.meta.url).href)) as typeof Render;
+const outputs = [["docs/commands.md", await renderReference(DOMAINS, main)], ["command-effects.json", renderEffects(DOMAINS)]] as const;
 
-const path = "docs/commands.md";
-if (process.argv.includes("--check")) {
-  if (readFileSync(path, "utf8") !== reference) throw new Error(`${path} is stale; run npm run docs:commands`);
-} else {
-  writeFileSync(path, reference);
+for (const [path, content] of outputs) {
+  if (process.argv.includes("--check")) {
+    if (readFileSync(path, "utf8") !== content) throw new Error(`${path} is stale; run npm run docs:commands`);
+  } else {
+    writeFileSync(path, content);
+  }
 }

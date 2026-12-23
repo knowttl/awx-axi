@@ -1831,7 +1831,7 @@ Subcommands:
 Paths are relative to the API root (jobs/1839/, not /api/v2/jobs/1839/).
 Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
 AWX_AXI_READ_ONLY=1 refuses writes.
-Raw writes refuse bulk/job_launch/.
+POST bulk/job_launch/ starts every listed job at once inside one workflow job, which users without admin rights may not see in the AWX job list.
 Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 ```
 
@@ -1856,7 +1856,7 @@ awx-axi api post <path> [--body-file <path>]
 Sends POST to the AWX API.
 Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
 AWX_AXI_READ_ONLY=1 refuses writes.
-Raw writes refuse bulk/job_launch/.
+POST bulk/job_launch/ starts every listed job at once inside one workflow job, which users without admin rights may not see in the AWX job list.
 Request bodies must be in a private --body-file (0600).
 Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
@@ -1872,7 +1872,7 @@ awx-axi api put <path> [--body-file <path>]
 Sends PUT to the AWX API.
 Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
 AWX_AXI_READ_ONLY=1 refuses writes.
-Raw writes refuse bulk/job_launch/.
+POST bulk/job_launch/ starts every listed job at once inside one workflow job, which users without admin rights may not see in the AWX job list.
 Request bodies must be in a private --body-file (0600).
 Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
@@ -1888,7 +1888,7 @@ awx-axi api patch <path> [--body-file <path>]
 Sends PATCH to the AWX API.
 Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
 AWX_AXI_READ_ONLY=1 refuses writes.
-Raw writes refuse bulk/job_launch/.
+POST bulk/job_launch/ starts every listed job at once inside one workflow job, which users without admin rights may not see in the AWX job list.
 Request bodies must be in a private --body-file (0600).
 Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.
 
@@ -1904,7 +1904,7 @@ awx-axi api delete <path>
 Sends DELETE to the AWX API.
 Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.
 AWX_AXI_READ_ONLY=1 refuses writes.
-Raw writes refuse bulk/job_launch/.
+POST bulk/job_launch/ starts every listed job at once inside one workflow job, which users without admin rights may not see in the AWX job list.
 
 Examples:
   awx-axi api delete hosts/7/

@@ -28,10 +28,13 @@ const LAUNCH_PASSWORD_FIELDS = new Set([
 ]);
 const AD_HOC_COLLECTION_PATH = /^(?:(?:[^/]+\/)*v[0-9]+\/)?(?:(?:inventories|groups|hosts)\/(?:[0-9]+|[^/]*\+\+[^/]*)\/)?ad_hoc_commands$/;
 const PASSWORD_RELAUNCH_PATH = /^(?:(?:[^/]+\/)*v[0-9]+\/)?(?:jobs|ad_hoc_commands)\/[0-9]+\/relaunch$/;
+const BULK_LAUNCH_PATH = /(?:^|\/)bulk\/job_launch$/;
+const BULK_LAUNCH_WARNING =
+  "POST bulk/job_launch/ starts every listed job at once inside one workflow job, which users without admin rights may not see in the AWX job list.";
 const WRITE_POLICY_HELP = [
   "Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.",
   "AWX_AXI_READ_ONLY=1 refuses writes.",
-  "Raw writes refuse bulk/job_launch/.",
+  BULK_LAUNCH_WARNING,
 ];
 const PASSWORD_POLICY_HELP =
   "Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.";
@@ -145,15 +148,12 @@ function writePlan(method: HttpMutationMethod) {
     const path = parsePath(input.args[0] as string, method.toLowerCase());
     const body = readBody(input.flags);
     const normalized = decodeURIComponent(path).toLowerCase().replace(/\/$/, "");
-    if (/(?:^|\/)bulk\/job_launch$/.test(normalized)) {
-      throw validationError("`api` refuses bulk/job_launch/: bulk job launch is excluded from awx-axi (design.md section 2)", [
-        "Launch jobs one at a time with `awx-axi template launch` or `awx-axi workflow launch`",
-      ]);
-    }
-    const startsRun = /(?:^|\/)launch$/.test(normalized) ||
+    const bulkLaunch = BULK_LAUNCH_PATH.test(normalized);
+    const startsRun = bulkLaunch || /(?:^|\/)launch$/.test(normalized) ||
       (method === "POST" && (PASSWORD_RELAUNCH_PATH.test(normalized) || AD_HOC_COLLECTION_PATH.test(normalized)));
-    if (body !== undefined && startsRun &&
-      Object.keys(body).some((key) => LAUNCH_PASSWORD_FIELDS.has(key) || key.startsWith("vault_password."))) {
+    const launchBodies = body === undefined ? [] : bulkLaunch && Array.isArray(body.jobs) ? [body, ...body.jobs] : [body];
+    if (startsRun && launchBodies.some((launch) => launch !== null && typeof launch === "object" &&
+      Object.keys(launch).some((key) => LAUNCH_PASSWORD_FIELDS.has(key) || key.startsWith("vault_password.")))) {
       if (!booleanEnv(input.context.env, "AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS")) {
         throw new AxiError("credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1", "LAUNCH_INPUT_REQUIRED");
       }
@@ -161,7 +161,8 @@ function writePlan(method: HttpMutationMethod) {
     const secrets: string[] = [];
     collectBodySecrets(body, secrets);
     const response = yield* write(path, body, { method, tag: "passthrough" });
-    return responseOutput(method, path, response, secrets);
+    const output = responseOutput(method, path, response, secrets);
+    return bulkLaunch && method === "POST" ? { ...output, warning: BULK_LAUNCH_WARNING } : output;
   };
 }
 
@@ -175,6 +176,7 @@ function writeSubcommand(method: HttpMutationMethod, example: string): Subcomman
     : [];
   return {
     name,
+    effect: "write",
     help: [
       `awx-axi api ${name} <path>${hasBody ? " [--body-file <path>]" : ""}`,
       "",

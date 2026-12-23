@@ -69,10 +69,11 @@ the boundary matters more than the heading's symmetry.
   That reasoning once made it a non-goal; it was accepted into v1 by maintainer decision because the
   inbox is useless without it, and the reasoning survives here because it is why the command deserves care.
   §7.9 documents it and §6.1 places it in a risk tier.
-- **No bulk job launch.**
+- **No dedicated bulk job launch command.**
   `/api/v2/bulk/job_launch` wraps its jobs in a workflow job that a non-admin cannot see in the UI job list,
-  which is a confusing enough side effect that it needs its own design pass.
-  This exclusion does not cover AWX's direct bulk host create and delete endpoints, which are part of inventory management.
+  which is a confusing enough side effect that a dedicated command needs its own design pass.
+  Raw `api post bulk/job_launch/` sends it, warns about that side effect in its response and leaves the decision to AWX's permissions.
+  AWX's direct bulk host create and delete endpoints are part of inventory management.
 - **No websocket streaming.**
   `job watch` polls (§7.10). AWX's event websocket is a separate transport with its own auth handshake.
 

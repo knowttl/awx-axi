@@ -1,5 +1,30 @@
 import process from "node:process";
 import type * as Cli from "../src/cli.js";
+import { subcommandEffect } from "../src/core/registry.js";
+
+const CORE_EFFECTS = [
+  { command: "auth login", effect: "write" },
+  { command: "auth status", effect: "read" },
+  { command: "auth logout", effect: "write" },
+  { command: "doctor", effect: "read" },
+  { command: "config path", effect: "local" },
+  { command: "profile list", effect: "local" },
+  { command: "setup hooks", effect: "local" },
+  { command: "update", effect: "local" },
+];
+
+/** The machine-readable read or write effect of every command, for hosts such as Artium. */
+export function renderEffects(DOMAINS: typeof Cli.DOMAINS): string {
+  const commands = [
+    ...CORE_EFFECTS,
+    ...DOMAINS.flatMap((domain) => domain.subcommands.map((command) => ({
+      command: `${domain.name} ${command.name}`,
+      effect: subcommandEffect(command),
+      ...(domain.name === "api" ? { method: command.name.toUpperCase() } : {}),
+    }))),
+  ];
+  return `${JSON.stringify({ commands }, null, 2)}\n`;
+}
 
 export async function renderReference(DOMAINS: typeof Cli.DOMAINS, main: typeof Cli.main): Promise<string> {
   const originalArgv1 = process.argv[1];
