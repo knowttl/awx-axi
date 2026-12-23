@@ -16,6 +16,11 @@ Local validation is the required gate for changes; hosted PR test CI is not used
 Release automation remains separate and retains tags in the `awx-axi-vX.Y.Z` format.
 To publish an existing release tag, run the `release-please` workflow manually with the tag name as its required `tag` input.
 The workflow builds that tag and publishes it to npm with trusted publishing and provenance.
+Both for a new release and for an existing tag, the workflow publishes only after its `verify` job runs `npm run test:selective` on the exact commit being released and passes.
+That job has read-only repository access and no publishing identity.
+If `verify` fails, nothing is published.
+Re-run the failed jobs when the failure came from the runner rather than the code.
+Otherwise fix the cause on `main` and release a new version, because an existing tag always verifies the same commit.
 
 The default test suite uses offline transports and synthetic fixtures and excludes `test/live/`.
 `npm test` fails when any discovered test is skipped, pending, todo or focused (`.only`), including colocated tests under `src/` and the Node test in `test/`.
