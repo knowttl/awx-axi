@@ -11,6 +11,18 @@ export default tseslint.config(
     rules: { "no-useless-escape": "off" },
   },
   {
+    // Design §10.2: a domain module never imports another domain.
+    files: ["src/domains/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          regex: "^\\.\\./(?!\\.\\./)|^\\.\\./\\.\\./domains/",
+          message: "Domains never import another domain (design §10.2); move shared code into src/core/.",
+        }],
+      }],
+    },
+  },
+  {
     rules: {
       // Compile-time type assertions are declared and never referenced.
       "@typescript-eslint/no-unused-vars": [

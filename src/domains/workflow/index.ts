@@ -11,7 +11,7 @@ import { pageBudget, PAGINATION_FLAGS, PAGINATION_HELP } from "../../core/pagina
 
 import { errorForResponse, validationError } from "../../core/errors.js";
 import { dryRun, isLive, parseInteger } from "../../core/mutations.js";
-import { parseExtraVars } from "../template/index.js";
+import { parseExtraVars } from "../../core/launch-input.js";
 import {
   detailOutput,
   listOutput,
