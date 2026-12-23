@@ -17,6 +17,8 @@ export interface PrivateFileOptions {
   readonly wait?: (ms: number) => void;
 }
 
+interface LockOwner { readonly pid: number; readonly startTime: number }
+
 /** All credential/config filesystem access passes through this boundary. */
 export class PrivateFiles {
   readonly #options: PrivateFileOptions;
@@ -108,19 +110,8 @@ export class PrivateFiles {
         try { linkSync(owner, lock); break; } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw this.#insecure(lock);
           try {
-            if (this.#ownerGone(lock)) {
-              const reclaimed = `${lock}.${randomUUID()}.stale`;
-              renameSync(lock, reclaimed);
-              if (this.#ownerGone(reclaimed)) rmSync(reclaimed);
-              else {
-                // A live replacement may be renamed during reclamation; another contender can publish before restoration.
-                try { linkSync(reclaimed, lock); } catch (cause) {
-                  if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
-                }
-                rmSync(reclaimed);
-              }
-              continue;
-            }
+            const dead = this.#deadOwner(lock);
+            if (dead && this.#reclaim(lock, owner, dead)) continue;
           } catch (cause) {
             if ((cause as NodeJS.ErrnoException).code === "ENOENT") continue;
             throw cause;
@@ -136,13 +127,42 @@ export class PrivateFiles {
     } finally { rmSync(owner, { force: true }); }
   }
 
-  #ownerGone(path: string): boolean {
-    const record = JSON.parse(this.#read(path, true, false, true) ?? "null") as { pid?: number; startTime?: number } | null;
-    if (!record || !Number.isSafeInteger(record.pid) || record.pid! <= 0 || !Number.isFinite(record.startTime)) return false;
-    try { process.kill(record.pid!, 0); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+  /**
+   * Removes a dead owner's lock while holding an exclusive claim named after that owner.
+   * A dead owner never publishes again, so the claim holder is the only process able to remove the lock it rechecks.
+   * A claimant that dies is superseded the same way, by claiming its identity; its claim goes only after the lock does.
+   * Returns false while a live process holds the claim.
+   */
+  #reclaim(lock: string, owner: string, dead: LockOwner): boolean {
+    const abandoned: string[] = [];
+    let claim = claimPath(lock, dead);
+    for (;;) {
+      try { linkSync(owner, claim); break; } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw this.#insecure(claim);
+        const claimant = this.#deadOwner(claim);
+        if (!claimant) return false;
+        abandoned.push(claim);
+        claim = claimPath(lock, claimant);
+      }
     }
-    return false;
+    try {
+      const current = this.#deadOwner(lock);
+      if (current?.pid === dead.pid && current.startTime === dead.startTime) {
+        rmSync(lock);
+        for (const path of abandoned) rmSync(path, { force: true });
+      }
+    } finally { rmSync(claim, { force: true }); }
+    return true;
+  }
+
+  /** The recorded owner when its process has exited; undefined while it may be alive or the file is gone. */
+  #deadOwner(path: string): LockOwner | undefined {
+    const record = JSON.parse(this.#read(path, true, false, true) ?? "null") as Partial<LockOwner> | null;
+    if (!record || !Number.isSafeInteger(record.pid) || record.pid! <= 0 || !Number.isFinite(record.startTime)) return undefined;
+    try { process.kill(record.pid!, 0); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return record as LockOwner;
+    }
+    return undefined;
   }
 
   #write(path: string, content: string): void {
@@ -180,6 +200,10 @@ export class PrivateFiles {
       rmSync(temporary, { force: true });
     }
   }
+}
+
+function claimPath(lock: string, dead: LockOwner): string {
+  return `${lock}.${dead.pid}-${dead.startTime}.reclaim`;
 }
 
 function wait(ms: number): void {
