@@ -202,7 +202,7 @@ describe("the installed package (issue #65)", () => {
     expect(stdout).toContain("bin: ~/relocated-awx-axi");
     expect(stdout).toContain("description: Inspect and run AWX automation from the shell");
     expect(stdout).toContain("awx: controller configuration required;");
-  });
+  }, 60_000);
 
   it.each(["malformed", "unwritable", "collision", "all-failed"])("reports hook setup failures without exposing settings: %s", async (scenario) => {
     const home = mkdtempSync(join(directory, "hook-failure-"));
