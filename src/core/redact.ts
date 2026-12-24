@@ -444,7 +444,7 @@ function hasSensitiveKey(value: unknown, seen = new WeakSet<object>()): boolean 
  * Each token-named value is cut out of the text at its node's position, so a
  * block scalar, an escaped quote or a repeated key hides as well, and it is
  * stored as an own credential, so its other forms go too. Text whose tokens
- * cannot be placed is hidden whole when it names a token or authorization.
+ * cannot be placed is hidden whole when it may name a token or authorization.
  */
 function hideAccessTokenText(text: string): string {
   let ranges: [number, number][] | undefined;
@@ -454,7 +454,7 @@ function hideAccessTokenText(text: string): string {
     // Text nested too deep for the parser is as unreadable as broken text.
   }
   if (ranges === undefined) {
-    if (!/token|authorization/i.test(text)) return redact(text);
+    if (!MAYBE_TOKEN_NAME.test(text)) return redact(text);
     registerSecret(text);
     return REDACTION;
   }
@@ -462,6 +462,9 @@ function hideAccessTokenText(text: string): string {
   for (const [start, end] of ranges.sort(([a], [b]) => b - a)) result = `${result.slice(0, start)}${REDACTION}${result.slice(end)}`;
   return redact(result);
 }
+
+/** A token or authorization name, also one that may be spelled with YAML or JSON escapes. */
+const MAYBE_TOKEN_NAME = /token|authorization|\\(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8}|\r?\n)/i;
 
 /** YAML reads the marker of an already hidden value as an alias with this name. */
 const HIDDEN_ALIAS = REDACTION.slice(1);
@@ -556,7 +559,7 @@ export function secretFieldValue(field: string, value: unknown, render: (value: 
 
 /** Stores the access tokens of a controller message first, so an echo in any other field of it is hidden too. */
 export function registerAccessTokens(record: Record<string, unknown>): void {
-  for (const [field, value] of Object.entries(record)) if (ACCESS_TOKEN_KEY.test(field) && isSensitiveKey(field)) eachLeaf(value, registerSecret);
+  for (const [field, value] of Object.entries(record)) if (ACCESS_TOKEN_KEY.test(field) && isSensitiveKey(field) && !readableValue(field, value)) eachLeaf(value, registerSecret);
 }
 
 /** One secret-bearing value the controller returned, hidden unless the switch shows it. */
