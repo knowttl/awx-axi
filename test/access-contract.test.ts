@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { main } from "../src/cli.js";
 import { requireCredential } from "../src/core/auth.js";
-import { HttpTransport, RecordedTransport, type RecordedExchange } from "../src/core/transport.js";
+import { assertWritable, HttpTransport, rawWriteTier, RecordedTransport, type RecordedExchange } from "../src/core/transport.js";
 import { runCli } from "./support/run.js";
 
 /** The CLI with the real credential resolution, so the tool's own token is registered as in production. */
@@ -252,14 +252,59 @@ describe("lessons from other reviews", () => {
     }
   });
 
-  it("a sent secret echoed in the controller's error is hidden as a whole word only", async () => {
+  it("a sent secret echoed in the controller's error is hidden also inside longer words, as on main", async () => {
     const body = { inputs: { password: "caller-pass" } };
     const run = await runCli(["api", "post", "credentials/", "--body-file", bodyFile(body)], { env: envProfile(), script: [{ status: 403, body: { detail: "denied caller-pass and caller-passing" } }] });
-    expect(run.stdout).toContain("denied *** and caller-passing");
+    expect(run.stdout).toContain("denied *** and ***ing");
   });
 
   it("an empty switch value counts as unset", async () => {
     const run = await runCli(["api", "post", "jobs/1/cancel/"], { env: { ...envProfile(), AWX_AXI_READ_ONLY: "", AWX_AXI_SHOW_SECRETS: "", AWX_AXI_HOSTED: "" }, script: [{ status: 202, body: {} }] });
     expect(run.exitCode).toBe(0);
+  });
+
+  it.each([["an empty object", {}], ["a proxy's error object", { error: "denied by synthetic proxy" }], ["a detail that is not a string", { detail: ["denied"] }]])("a 403 answered with %s keeps the output main printed", async (_kind, body) => {
+    const run = await runCli(["api", "post", "jobs/1/cancel/"], { env: envProfile(), script: [{ status: 403, body }] });
+    expect(run.stdout).toContain("error: \"POST jobs/1/cancel/: this account is not permitted to do that\"");
+    expect(run.stdout).not.toContain("nothing was changed");
+  });
+
+  it("a 5xx answer to a write through the HTTP transport has an unknown outcome", async () => {
+    const http = new HttpTransport({ baseUrl: "https://awx.example.test", apiBasePath: "/api/v2/", readOnly: false, env: {},
+      fetch: () => Promise.resolve(new Response("{\"detail\":\"busy\"}", { status: 502 })) });
+    await expect(http.post("jobs/1/cancel/")).rejects.toMatchObject({ code: "SERVER_BUSY", message: expect.stringContaining("whether the write changed anything is unknown") });
+  });
+
+  it.each([
+    ["DELETE", "authorized_tokens/5/"], ["POST", "o/token/"], ["POST", "o/revoke_token/"], ["DELETE", "users/3/personal_tokens/"],
+    ["POST", "inventories/%zz/"], ["DELETE", "o/token/"], ["PATCH", "credentials\\5/"], ["POST", "jobs/1/cancel/../../../credentials/"],
+    ["POST", "Users.json/"], ["POST", "users%2E/"], ["POST", "%55sers/"], ["POST", "users%2c/"], ["POST", "users%20/"], ["POST", "teams?x=1"],
+  ])("raw %s %s is a security write", (method, route) => {
+    expect(rawWriteTier(method, route)).toBe("security");
+  });
+
+  it("a route trick never turns a refused kind into an allowed one or a write into an operational one", () => {
+    const env = { AWX_AXI_ALLOW_SECURITY_WRITES: "false" };
+    for (const route of ["authorized_tokens/5/", "o/token/", "inventories/%zz/"]) {
+      expect(() => assertWritable(env, route.startsWith("auth") ? "DELETE" : "POST", route, "passthrough"), route).toThrow(expect.objectContaining({ code: "SECURITY_WRITES_DISABLED" }));
+    }
+    expect(rawWriteTier("POST", "jobs/1/cancel/../../../job_templates/7/")).toBe("config");
+    expect(rawWriteTier("POST", "job_templates/7/launch.json/")).toBe("config");
+  });
+
+  it.each(["job_templates/7/launch.json/", "job_templates/7/launch./", "job_templates/7/launch%2C/", "job_templates/7/LAUNCH/"])("a raw launch through %s still needs the credential password switch", async (path) => {
+    const run = await runCli(["api", "post", path, "--body-file", bodyFile({ ssh_password: "synthetic" })], { env: { ...envProfile(), AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "false" } });
+    expect(run.stdout).toContain("LAUNCH_INPUT_REQUIRED");
+    expect(run.transport.requests).toEqual([]);
+  });
+
+  it("a hosted refusal always says to set the switch, also when it is set to false", async () => {
+    const run = await runCli(["schedule", "edit", "30", "--disabled", "--confirm"], { env: { ...envProfile(), ...hosted, AWX_AXI_ALLOW_CONFIG_WRITES: "false" }, script: [{ status: 200, body: { id: 30, name: "nightly" } }] });
+    expect(run.stdout).toContain("Set AWX_AXI_ALLOW_CONFIG_WRITES=1 to allow configuration writes");
+    expect(run.stdout).not.toContain("Unset");
+    const preflight = { status: 200, body: { passwords_needed_to_start: ["ssh_password"], variables_needed_to_start: [] } };
+    const launch = await runCli(["template", "launch", "7", "--credential-passwords-file", passwordsFile(), "--confirm"], { env: { ...envProfile(), ...hosted, AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "false" }, script: [preflight] });
+    expect(launch.stdout).toContain("Set AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1 and provide");
+    expect(launch.stdout).not.toContain("Unset");
   });
 });

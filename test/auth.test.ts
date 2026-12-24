@@ -453,28 +453,31 @@ describe("authentication through the CLI", () => {
     [["notification-template", "create", "example", "--organization", "2", "--notification-type", "webhook"], "configuration-file", secretInputs, [], 2],
     [["notification-template", "edit", "3"], "config-file", secretInputs, [], 2],
     [["notification-template", "edit", "3"], "messages-file", secretInputs, [], 2],
-  ] as const)("hides command secrets echoed as whole words in errors for %j", async (argv, flag, content, preflight, exitCode) => {
+  ] as const)("redacts command secrets echoed in errors for %j", async (argv, flag, content, preflight, exitCode) => {
     const env: Env = { ...environment(), AWX_AXI_ALLOW_SECURITY_WRITES: "1", AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "true" };
     const path = join(env.XDG_STATE_HOME!, "input");
     files.write(path, content);
     const run = await runCli([...argv, `--${flag}`, path, "--confirm"], {
-      env, script: [...preflight, { status: 400, body: { detail: `denied ${commandSecret} end` } }],
+      env, script: [...preflight, { status: 400, body: { detail: `denied ${commandSecret} ${JSON.stringify(commandSecret)} ${encodeURIComponent(commandSecret)}` } }],
     });
     expect(run.exitCode).toBe(exitCode);
-    expect(run.stdout).toContain("denied *** end");
+    expect(run.stdout).toContain("denied");
+    expect(run.stdout).toContain("***");
+    expect(run.stdout).not.toContain(commandSecret);
     expect(run.stdout).not.toContain(JSON.stringify(commandSecret).slice(1, -1));
+    expect(run.stdout).not.toContain(encodeURIComponent(commandSecret));
   });
 
-  it("hides a user password the controller returns as a whole value and leaves other text as written", async () => {
+  it("redacts a user password echoed in successful output", async () => {
     const env: Env = { ...environment(), AWX_AXI_ALLOW_SECURITY_WRITES: "1" };
     const path = join(env.XDG_STATE_HOME!, "password");
     files.write(path, commandSecret);
     const run = await runCli(["user", "edit", "3", "--password-file", path, "--confirm"], {
-      env, script: [{ status: 200, body: { username: commandSecret, first_name: "echo-synthetic" } }],
+      env, script: [{ status: 200, body: { username: `echo ${commandSecret}` } }],
     });
     expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain("username: ***");
-    expect(run.stdout).not.toContain(JSON.stringify(commandSecret).slice(1, -1));
+    expect(run.stdout).toContain("echo ***");
+    expect(run.stdout).not.toContain(commandSecret);
     expect(run.transport.requests[0]?.body).toMatchObject({ password: commandSecret });
   });
 

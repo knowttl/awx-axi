@@ -110,22 +110,23 @@ describe("secret redaction choke point", () => {
     });
   });
 
-  it("hides a password the caller sent as a whole word and never inside a longer token", async () => {
+  it("redacts a registered long password inside a longer token", async () => {
     await withPrivateFile("abc12345", async (file) => {
       const run = await runCli(["user", "create", "alice", "--password-file", file, "--confirm"], {
-        env: WRITES_ON, script: [{ status: 400, body: { detail: "invalid abc12345suffix and abc12345" } }],
+        env: WRITES_ON, script: [{ status: 400, body: { detail: "invalid abc12345suffix" } }],
       });
-      expect(run.stdout).toContain("invalid abc12345suffix and ***");
+      expect(run.stdout).toContain("invalid ***suffix");
+      expect(run.stdout).not.toContain("abc12345");
     });
   });
 
-  it("applies the word boundary to a short caller secret written in letters of any script", async () => {
+  it("applies the original short-secret boundary to URL encoding", async () => {
     await withPrivateFile("éé", async (file) => {
       const run = await runCli(["user", "create", "alice", "--password-file", file, "--confirm"], {
-        env: WRITES_ON, script: [{ status: 400, body: { detail: "xééy and éé" } }],
+        env: WRITES_ON, script: [{ status: 400, body: { detail: "x%C3%A9%C3%A9y and %C3%A9%C3%A9" } }],
       });
       expect(run.exitCode).toBe(2);
-      expect(run.stdout).toContain("xééy and ***");
+      expect(run.stdout).toContain("x%C3%A9%C3%A9y and ***");
     });
   });
 

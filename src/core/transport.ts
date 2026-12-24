@@ -107,16 +107,37 @@ function holdsSensitiveKey(value: unknown, depth = 0): boolean {
   return Object.entries(value).some(([key, entry]) => isSensitiveKey(key) || /^inputs$/i.test(key) || holdsSensitiveKey(entry, depth + 1));
 }
 
-/** The kind of a raw `api` write, so its switch applies as it does to the named command. */
+/** Token routes, also the OAuth ones outside the versioned API root: writing or deleting there is a security write. */
+const TOKEN_ROUTE = /(?:^|\/)(?:tokens|personal_tokens|authorized_tokens|o\/token|o\/revoke_token)(?:\/|$)/;
+
+/**
+ * A route's lower-case path as written and as the controller reads it, each
+ * joined by single slashes. The read form drops the query and fragment,
+ * decodes percent escapes in any case, resolves dot segments and drops empty
+ * ones, a `.json` suffix and trailing dots, commas and spaces. Undefined when
+ * an escape is malformed, since the controller's reading is then unknown.
+ */
+export function routeForms(route: string): readonly [string, string] | undefined {
+  const written = route.toLowerCase().split("/").filter(Boolean).join("/");
+  let decoded: string;
+  try { decoded = decodeURIComponent(route.split(/[?#]/, 1)[0]!); } catch { return undefined; }
+  const segments: string[] = [];
+  for (const raw of decoded.toLowerCase().split(/[/\\]/)) {
+    const segment = raw.trim().replace(/(?:\.json|[.,\s])+$/, "");
+    if (raw.trim() === "..") segments.pop();
+    else if (segment !== "") segments.push(segment);
+  }
+  return [written, segments.join("/")];
+}
+
+/** The kind of a raw `api` write, so its switch applies as it does to the named command. A trick in the path never lowers the kind. */
 export function rawWriteTier(method: string, route: string, body?: unknown): Exclude<RiskTier, "passthrough"> {
-  let path = route;
-  try { path = decodeURIComponent(route); } catch { /* the encoded form still names its segments */ }
-  // A format suffix or trailing dot, comma or space must not hide a security segment.
-  const segments = path.toLowerCase().split(/[?#]/, 1)[0]!.split("/").map((segment) => segment.trim().replace(/(?:\.json|[.,\s])+$/, "")).filter(Boolean);
-  const security = segments.some((segment) => SECURITY_SEGMENT.test(segment)) || holdsSensitiveKey(body);
-  if (method === "DELETE") return segments.includes("tokens") || segments.includes("personal_tokens") ? "security" : "delete";
-  if (security) return "security";
-  return method === "POST" && OPERATIONAL_END.test(segments.join("/")) ? "operational" : "config";
+  const forms = routeForms(route);
+  if (forms === undefined) return "security";
+  if (forms.some((form) => TOKEN_ROUTE.test(form))) return "security";
+  if (method === "DELETE") return "delete";
+  if (forms.some((form) => form.split("/").some((segment) => SECURITY_SEGMENT.test(segment))) || holdsSensitiveKey(body)) return "security";
+  return method === "POST" && forms.every((form) => OPERATIONAL_END.test(form)) ? "operational" : "config";
 }
 
 const WRITE_SWITCHES = {
@@ -167,9 +188,14 @@ export function assertWritable(
     throw new AxiError(
       `refused ${method} ${route}: ${gate.label} are disabled in this session and nothing was sent`,
       gate.code,
-      [env[gate.name] === undefined ? `Set ${gate.name}=1 to allow ${gate.label}` : `Unset ${gate.name} or set it to 1 to allow ${gate.label}`],
+      [switchHelp(env, gate.name, `to allow ${gate.label}`)],
     );
   }
+}
+
+/** How to lift a refusal. A hosted run has no default to fall back on, so it always names the value, as before. */
+export function switchHelp(env: Record<string, string | undefined>, name: string, purpose: string): string {
+  return isHosted(env) || env[name] === undefined || env[name] === "" ? `Set ${name}=1 ${purpose}` : `Unset ${name} or set it to 1 ${purpose}`;
 }
 
 function sentValues(value: unknown, depth = 0, out: string[] = []): string[] {
@@ -193,9 +219,9 @@ export function unknownOutcome(method: string, route: string, status: number): A
   );
 }
 
-/** Only the controller's own JSON answer proves a refusal. A proxy page or plain text keeps the usual check-the-result error. */
+/** Only AWX's own refusal, a JSON object with a string `detail`, proves nothing changed. Any other answer keeps the usual check-the-result error. */
 export function controllerAnswer(body: unknown): boolean {
-  return body !== null && typeof body === "object" && !Array.isArray(body);
+  return body !== null && typeof body === "object" && !Array.isArray(body) && typeof (body as Record<string, unknown>).detail === "string";
 }
 
 /**

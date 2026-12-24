@@ -81,7 +81,7 @@ Do not use write commands against a controller that has been designated read-onl
 2. Run \`npx -y @knowttl/awx-axi auth status\` to verify the configured credential.
 3. List and inspect the object before changing it: \`<noun> list\` and \`<noun> show <id|name>\`.
 4. Run the dedicated mutation without \`--confirm\` to inspect its dry-run payload.
-5. Once the preview is correct, re-run the dedicated command with \`--confirm\` and any applicable \`AWX_AXI_*\` gate.
+5. Once the preview is correct, re-run the dedicated command with \`--confirm\`.
 6. Follow contextual \`help\` suggestions for the next read, watch, or rollback action.
 
 ## Commands

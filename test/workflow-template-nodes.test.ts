@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decode } from "@toon-format/toon";
 
+import { exchange } from "./support/fixtures.js";
 import { runCli } from "./support/run.js";
 
 describe("workflow template-node inspection", () => {
@@ -248,6 +249,18 @@ describe("workflow template-node inspection", () => {
     expect(run.stdout).not.toContain("block-do-not-print");
     expect(run.stdout).not.toContain("user:secret@");
     expect(run.stdout).not.toContain("$encrypted$vault-value");
+  });
+
+  it("shows a boolean, null or count under a secret-named prompt key", async () => {
+    const detail = exchange("workflow-template-node-detail");
+    const body = { ...(detail.body as Record<string, unknown>), extra_data: { become_password: true, vault_password: null, password_retries: 3 } };
+    const run = await runCli(["workflow", "template-node", "71"], {
+      script: [{ ...detail, body }, "workflow-template-node-credentials", "workflow-template-node-success", "workflow-template-node-failure", "workflow-template-node-always"],
+    });
+    expect(run.exitCode).toBe(0);
+    expect(run.stdout).toContain("become_password: true");
+    expect(run.stdout).toContain("vault_password: null");
+    expect(run.stdout).toContain("password_retries: 3");
   });
 
   it("parses YAML prompts while recursively redacting secret block and list values", async () => {

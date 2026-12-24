@@ -1,4 +1,5 @@
 import { validationError } from "./errors.js";
+import { redactFrom } from "./redact.js";
 import type { TextResponse } from "./transport.js";
 
 const ANSI_ESCAPE = new RegExp(String.raw`\u001b\[[0-?]*[ -/]*[@-~]`, "g");
@@ -10,7 +11,8 @@ export function stripAnsi(text: string): string {
 /**
  * AWX has no tail parameter and its `txt` renderer ignores line ranges, so a
  * tail is cut here from a ranged `json` read. Colour codes are removed unless
- * the caller asked to keep them.
+ * the caller asked to keep them. The whole text is redacted before the cut, so
+ * a secret that starts above the kept lines is still hidden.
  */
 export function presentStdout(
   text: TextResponse,
@@ -22,11 +24,12 @@ export function presentStdout(
   const lines = content.split("\n");
   if (lines.at(-1) === "") lines.pop();
   if (lines.length <= options.tail) return { ...text, content };
-  const kept = lines.slice(-options.tail);
+  const from = lines.slice(0, lines.length - options.tail).reduce((length, line) => length + line.length + 1, 0);
+  const kept = redactFrom(content, from);
   return {
     ...text,
-    content: kept.length === 0 ? "" : `${kept.join("\n")}\n`,
-    rangeStart: text.rangeEnd - kept.length,
+    content: kept.endsWith("\n") || kept === "" ? kept : `${kept}\n`,
+    rangeStart: text.rangeEnd - options.tail,
   };
 }
 

@@ -27,12 +27,13 @@ export const REDACTION = "***";
 /** Values under these keys are AWX access tokens and stay hidden even when vendor secrets are shown. */
 const ACCESS_TOKEN_KEY = /token|authorization$/i;
 
-const secrets = new Map<string, boolean>();
+/** Each stored form: `long` forms match anywhere, others only as a whole word, and an own credential's short form also right after a percent escape. */
+const secrets = new Map<string, { long: boolean; credential: boolean }>();
 /** The tool's own credentials. */
 const known = new Set<string>();
-/** Secrets the caller sent: hidden as a whole value, under a credential name, or as a whole word of an error, never as part of other text. */
+/** Secrets the caller sent, which never cause the notice. */
 const caller = new Set<string>();
-let ordered: { secret: string; pattern?: RegExp }[] | undefined;
+let ordered: { form: Form; long: boolean; credential: boolean }[] | undefined;
 const trustedFields = new WeakMap<object, ReadonlySet<string>>();
 const RAW_OUTPUT = Symbol("raw output");
 
@@ -77,9 +78,9 @@ function encodedForms(secret: string): string[] {
 }
 
 /**
- * A form whose percent escapes match with their hex digits in any case and
- * every other character exactly. The search looks for the longest part
- * without such digits, so the text itself is never rewritten to match.
+ * A form whose percent and `\u` escapes match with their hex digits in any
+ * case and every other character exactly. The search looks for the longest
+ * part without such digits, so the text itself is never rewritten to match.
  */
 interface Form { readonly text: string; readonly anyCase: ReadonlySet<number>; readonly anchor: string; readonly offset: number }
 const compiled = new Map<string, Form>();
@@ -88,7 +89,9 @@ function compileForm(text: string): Form {
   const known = compiled.get(text);
   if (known) return known;
   const anyCase = new Set<number>();
-  for (const { index } of text.matchAll(/%[0-9a-f]{2}/gi)) for (const at of [index + 1, index + 2]) if (/[a-f]/i.test(text[at] ?? "")) anyCase.add(at);
+  for (const { index, 0: escape } of text.matchAll(/%[0-9a-f]{2}|\\u[0-9a-f]{4}/gi)) {
+    for (let at = index + (escape.startsWith("%") ? 1 : 2); at < index + escape.length; at++) if (/[a-f]/i.test(text[at] ?? "")) anyCase.add(at);
+  }
   let offset = 0;
   let length = 0;
   for (let start = 0, at = 0; at <= text.length; at++) {
@@ -111,33 +114,29 @@ function formAt(text: string, at: number, form: Form): boolean {
   return true;
 }
 
-function replaceForm(text: string, item: string): string {
-  if (!item.includes("%")) return text.replaceAll(item, REDACTION);
-  const form = compileForm(item);
-  let result = "";
-  let from = 0;
-  for (let at = text.indexOf(form.anchor, form.offset); at !== -1; at = text.indexOf(form.anchor, at + 1)) {
-    const start = at - form.offset;
-    if (start < from || !formAt(text, start, form)) continue;
-    result += text.slice(from, start) + REDACTION;
-    from = start + item.length;
-  }
-  return result + text.slice(from);
+/** JSON escaping with every non-ASCII character written as `\uXXXX`, as Python's `json.dumps` does by default. */
+function asciiJson(secret: string): string {
+  return JSON.stringify(secret).slice(1, -1).replace(/[\u0080-\uffff]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 /** Encoded forms are stored only for a real credential, never for other values of an answer. */
 function store(secret: string, credential = false): void {
   if (secret.length === 0) return;
-  const representations = [secret, JSON.stringify(secret).slice(1, -1), ...credential ? [secret.replaceAll("/", "\\/"), ...encodedForms(secret)] : []];
+  const json = JSON.stringify(secret).slice(1, -1);
+  const plain = [secret, json];
+  if (credential) plain.push(secret.replaceAll("/", "\\/"), json.replaceAll("/", "\\/"), asciiJson(secret), asciiJson(secret).replaceAll("/", "\\/"));
   try {
     const encoded = encodeURIComponent(secret);
     // RFC 3986 also escapes the characters encodeURIComponent leaves alone.
-    representations.push(encoded, ...credential ? [encoded.replace(/[!'()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)] : []);
+    plain.push(encoded, ...credential ? [encoded.replace(/[!'()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)] : []);
   } catch { /* A lone surrogate has no URL-encoded form. */ }
-  for (const representation of representations) {
-    const long = secrets.get(representation) === true || secret.length >= 8;
-    if (secrets.get(representation) !== long) ordered = undefined;
-    secrets.set(representation, long);
+  // A base64 form exists only from eight bytes on and is always matched inside longer text.
+  const forms: [string, boolean][] = [...plain.map((form): [string, boolean] => [form, secret.length >= 8]), ...credential ? encodedForms(secret).map((form): [string, boolean] => [form, true]) : []];
+  for (const [form, wide] of forms) {
+    const before = secrets.get(form);
+    const entry = { long: before?.long === true || wide, credential: before?.credential === true || credential };
+    if (before?.long !== entry.long || before.credential !== entry.credential) ordered = undefined;
+    secrets.set(form, entry);
   }
 }
 
@@ -147,8 +146,11 @@ export function registerSecret(secret: string): void {
   store(secret, true);
 }
 
+/** A secret the caller sent is hidden as main hid it: inside longer text, percent-encoded and JSON-escaped, whatever the switch says. */
 export function registerCallerSecret(secret: string): void {
-  if (secret.length > 0) caller.add(secret);
+  if (secret.length === 0) return;
+  caller.add(secret);
+  store(secret);
 }
 
 /** The caller's secrets as whole words of an error message, longest first. */
@@ -157,13 +159,14 @@ export function hideCallerWords(text: string, extra: readonly string[] = []): st
     .reduce((result, value) => result.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "gu"), REDACTION), text);
 }
 
+/** The string leaves of a hidden value, and the value itself when it is a number hidden under a secret name. */
 function eachLeaf(value: unknown, visit: (leaf: string) => void): void {
+  if (typeof value === "number") return visit(String(value));
   const pending = [value];
   const seen = new WeakSet<object>();
   while (pending.length > 0) {
     const entry = pending.pop();
     if (typeof entry === "string") visit(entry);
-    else if (typeof entry === "number" || typeof entry === "boolean") visit(String(entry));
     else if (entry !== null && typeof entry === "object" && !seen.has(entry)) {
       seen.add(entry);
       pending.push(...Object.values(entry));
@@ -171,6 +174,7 @@ function eachLeaf(value: unknown, visit: (leaf: string) => void): void {
   }
 }
 
+/** A boolean, null or number is never registered, so counts and flags stay readable. */
 export function registerSecretValues(value: unknown, seen = new WeakSet<object>()): void {
   if (typeof value === "string") registerCallerSecret(value);
   else if (value !== null && typeof value === "object" && !seen.has(value)) {
@@ -179,11 +183,16 @@ export function registerSecretValues(value: unknown, seen = new WeakSet<object>(
   }
 }
 
+/** Note a value the controller returned that was hidden, unless it is a placeholder, the own credential or the caller's secret. */
+function noteVendor(value: string): void {
+  if (preview === 0 && value !== "" && value !== REDACTION && value !== "$encrypted$" && !known.has(value) && !caller.has(value)) vendorHidden = true;
+}
+
 /** Register a secret the controller returned, and note it when it was really hidden from printed output. */
 function hideVendorValue(value: unknown): void {
   eachLeaf(value, (leaf) => {
     store(leaf);
-    if (preview === 0 && leaf !== "" && leaf !== REDACTION && leaf !== "$encrypted$" && !known.has(leaf) && !caller.has(leaf)) vendorHidden = true;
+    noteVendor(leaf);
   });
 }
 
@@ -200,16 +209,126 @@ export function vendorSecretsHidden(): boolean {
   return noticeEnabled && vendorHidden;
 }
 
-function orderedSecrets(): { secret: string; pattern?: RegExp }[] {
-  ordered ??= [...secrets].sort(([a], [b]) => b.length - a.length).map(([secret, long]) => long ? { secret } : {
-    secret,
-    pattern: new RegExp(`(?<![\\p{L}\\p{N}_])${secret.split("").map((character, index) => compileForm(secret).anyCase.has(index) ? `[${character.toLowerCase()}${character.toUpperCase()}]` : character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("")}(?![\\p{L}\\p{N}_])`, "gu"),
-  });
+function orderedSecrets(): { form: Form; long: boolean; credential: boolean }[] {
+  ordered ??= [...secrets].sort(([a], [b]) => b.length - a.length).map(([text, { long, credential }]) => ({ form: compileForm(text), long, credential }));
   return ordered;
 }
 
+const WORD = /[\p{L}\p{N}_]/u;
+
+function wordAt(text: string, at: number, before: boolean): boolean {
+  const code = before ? text.codePointAt(at - (at >= 2 && /[\udc00-\udfff]/.test(text[at - 1]!) && /[\ud800-\udbff]/.test(text[at - 2]!) ? 2 : 1)) : text.codePointAt(at);
+  return code !== undefined && WORD.test(String.fromCodePoint(code));
+}
+
+/** Longest proper border of each prefix of a pattern, for the search below. */
+function borders(pattern: string): Int32Array {
+  const border = new Int32Array(pattern.length + 1);
+  for (let index = 1, length = 0; index < pattern.length; index++) {
+    while (length > 0 && pattern[index] !== pattern[length]) length = border[length]!;
+    if (pattern[index] === pattern[length]) length++;
+    border[index + 1] = length;
+  }
+  return border;
+}
+
+/**
+ * Every start of `pattern` in `text`, overlapping ones too, in linear time:
+ * `indexOf` finds a first match and the borders carry on while a later match
+ * may still overlap it.
+ */
+function exactMatches(text: string, pattern: string, visit: (start: number) => void): void {
+  let border: Int32Array | undefined;
+  for (let at = text.indexOf(pattern); at !== -1;) {
+    visit(at);
+    border ??= borders(pattern);
+    let state = border[pattern.length]!;
+    let index = at + pattern.length;
+    while (state > 0 && index < text.length) {
+      if (text[index] !== pattern[state]) {
+        state = border[state]!;
+        continue;
+      }
+      state += 1;
+      index += 1;
+      if (state === pattern.length) {
+        visit(index - state);
+        state = border[state]!;
+      }
+    }
+    at = text.indexOf(pattern, index);
+  }
+}
+
+/**
+ * Every stored form, longest first, found in the original text. Overlapping
+ * finds merge into one `***`, so no part of either secret is left. A short form
+ * is a whole word, where text already hidden counts as `***` as it did when
+ * each form was replaced in turn.
+ */
+function hideStored(text: string, edits: Edit[]): string {
+  let hidden: Uint8Array | undefined;
+  const spans: [number, number][] = [];
+  const free = (at: number, before: boolean) => hidden?.[before ? at - 1 : at] === 1 || !wordAt(text, at, before);
+  for (const { form, long, credential } of orderedSecrets()) {
+    const length = form.text.length;
+    let marked = 0;
+    const visit = (start: number) => {
+      const end = start + length;
+      if (!long && (!free(end, false) || !free(start, true) && !(credential && /%[0-9a-f]{0,2}$/i.test(text.slice(Math.max(0, start - 3), start))))) return;
+      spans.push([start, end]);
+      hidden ??= new Uint8Array(text.length);
+      hidden.fill(1, Math.max(start, marked), end);
+      marked = Math.max(marked, end);
+    };
+    if (form.anyCase.size === 0) exactMatches(text, form.text, visit);
+    else for (let at = text.indexOf(form.anchor, form.offset); at !== -1; at = text.indexOf(form.anchor, at + 1)) if (formAt(text, at - form.offset, form)) visit(at - form.offset);
+  }
+  if (spans.length === 0) return text;
+  spans.sort(([a], [b]) => a - b);
+  let result = "";
+  let from = 0;
+  let open: [number, number] | undefined;
+  const close = () => {
+    if (open === undefined) return;
+    result += text.slice(from, open[0]) + REDACTION;
+    edits.push([open[0], open[1], REDACTION.length]);
+    from = open[1];
+  };
+  for (const span of spans) {
+    // Overlapping finds merge, and finds that only touch stay separate, as replacing them in turn did.
+    if (open !== undefined && span[0] < open[1]) open[1] = Math.max(open[1], span[1]);
+    else { close(); open = [...span]; }
+  }
+  close();
+  return result + text.slice(from);
+}
+
+/** One replacement: its start and end in the text before it, and the length written there. */
+type Edit = [number, number, number];
+
+/** Where an offset of the text before a pass lands after it. An offset inside a replaced part moves to its start. */
+function moved(at: number, edits: readonly Edit[]): number {
+  let delta = 0;
+  for (const [start, end, length] of edits) {
+    if (end <= at) delta += length - (end - start);
+    else if (start < at) return start + delta;
+    else break;
+  }
+  return at + delta;
+}
+
+function replaceTracked(text: string, pattern: RegExp, replace: (offset: number, match: string, ...groups: string[]) => string, edits: Edit[]): string {
+  return text.replace(pattern, (match: string, ...rest: unknown[]) => {
+    const offset = rest.find((item) => typeof item === "number") as number;
+    const replacement = replace(offset, match, ...rest.slice(0, rest.indexOf(offset)) as string[]);
+    edits.push([offset, offset + match.length, replacement.length]);
+    return replacement;
+  });
+}
+
 /** Private key blocks, in one pass: each BEGIN closes at the nearest END after it. */
-function redactPrivateKeys(text: string): string {
+function redactPrivateKeys(text: string, edits: Edit[]): string {
   const begin = /-----BEGIN [^-]*PRIVATE KEY-----/g;
   const close = /-----END [^-]*PRIVATE KEY-----/g;
   let result = "";
@@ -219,36 +338,58 @@ function redactPrivateKeys(text: string): string {
     // No END after this BEGIN means none after any later BEGIN either.
     if (!close.test(text)) break;
     result += text.slice(end, match.index) + REDACTION;
+    edits.push([match.index, close.lastIndex, REDACTION.length]);
     end = begin.lastIndex = close.lastIndex;
   }
   return result + text.slice(end);
 }
 
 /** JWTs, matched as one run per candidate so a long dot-free run is scanned once. */
-function redactJwts(text: string): string {
-  return text.replace(/\beyJ[\w-]+(\.[\w-]+\.[\w-]+)?/g, (run, rest?: string) => (rest === undefined ? run : REDACTION));
+function redactJwts(text: string, edits: Edit[]): string {
+  return replaceTracked(text, /\beyJ[\w-]+(\.[\w-]+\.[\w-]+)?/g, (_, run, rest?: string) => (rest === undefined ? run : REDACTION), edits);
 }
 
-function vendorPattern(text: string, pattern: RegExp, replace: (match: string, ...groups: string[]) => string, secret: (match: string, ...groups: string[]) => string): string {
+/** A vendor pattern, announced only when the value was hidden at or after `from`, the start of the printed part. */
+function vendorPattern(text: string, from: number, pattern: RegExp, replace: (match: string, ...groups: string[]) => string, secret: (match: string, ...groups: string[]) => string, edits: Edit[]): string {
   if (showing()) return text;
-  return text.replace(pattern, (match: string, ...groups: string[]) => {
-    const value = secret(match, ...groups);
-    if (preview === 0 && value !== "" && value !== REDACTION && value !== "$encrypted$" && !known.has(value) && !caller.has(value)) vendorHidden = true;
+  return replaceTracked(text, pattern, (offset, match, ...groups) => {
+    if (offset >= from) noteVendor(secret(match, ...groups));
     return replace(match, ...groups);
-  });
+  }, edits);
+}
+
+/** Runs every pass over the whole text and returns it with `from`, an offset of the original, moved to where it lands. */
+function redactTracked(text: string, from: number): { text: string; from: number } {
+  let at = from;
+  const pass = (run: (edits: Edit[]) => string): string => {
+    const edits: Edit[] = [];
+    const result = run(edits);
+    at = moved(at, edits);
+    return result;
+  };
+  let safe = pass((edits) => hideStored(text, edits));
+  safe = pass((edits) => redactPrivateKeys(safe, edits));
+  safe = pass((edits) => redactJwts(safe, edits));
+  safe = pass((edits) => vendorPattern(safe, at, /\bAccountKey=([^;\s]+)/gi, () => `AccountKey=${REDACTION}`, (_, value) => value!, edits));
+  safe = pass((edits) => vendorPattern(safe, at, /([?&]sig=)([^&\s]+)/gi, (_, prefix) => `${prefix}${REDACTION}`, (_, __, value) => value!, edits));
+  safe = pass((edits) => vendorPattern(safe, at, SCM_CREDENTIAL, () => `://${REDACTION}@`, (match) => match.slice(3, -1), edits));
+  safe = pass((edits) => replaceTracked(safe, ENCRYPTED, () => "$encrypted$", edits));
+  return { text: safe, from: at };
 }
 
 /** Redact one log body. Applied to every log body awx-axi prints. */
 export function redact(text: string): string {
-  let safe = text;
-  for (const { secret, pattern } of orderedSecrets()) {
-    safe = pattern === undefined ? replaceForm(safe, secret) : safe.replace(pattern, REDACTION);
-  }
-  safe = redactJwts(redactPrivateKeys(safe));
-  safe = vendorPattern(safe, /\bAccountKey=([^;\s]+)/gi, () => `AccountKey=${REDACTION}`, (_, value) => value!);
-  safe = vendorPattern(safe, /([?&]sig=)([^&\s]+)/gi, (_, prefix) => `${prefix}${REDACTION}`, (_, __, value) => value!);
-  safe = vendorPattern(safe, SCM_CREDENTIAL, () => `://${REDACTION}@`, (match) => match.slice(3, -1));
-  return safe.replace(ENCRYPTED, "$encrypted$");
+  return redactTracked(text, 0).text;
+}
+
+/**
+ * The part of a log body from `from`, an offset of the original text, after
+ * the whole body was redacted. A secret that starts before the cut is still
+ * found, and only a value hidden in the kept part is announced.
+ */
+export function redactFrom(text: string, from: number): string {
+  const safe = redactTracked(text, from);
+  return safe.text.slice(safe.from);
 }
 
 /**
@@ -279,26 +420,36 @@ function hasSensitiveKey(value: unknown, seen = new WeakSet<object>()): boolean 
 }
 
 function redactExtraVars(text: string): string {
-  if (showing()) return redact(text);
   let parsed: unknown;
   try {
     parsed = parseYaml(text, { logLevel: "error" });
   } catch {
+    if (showing()) return redact(text);
     hideVendorValue(text);
     return REDACTION;
   }
+  // With the switch on only access tokens are hidden: they are stored as own credentials, so their text in every form goes.
+  if (showing()) {
+    redactValue(parsed);
+    return redact(text);
+  }
   if (!hasSensitiveKey(parsed)) return redact(text);
+  // The leaves decide the notice, so text holding only $encrypted$ or the caller's secret is not announced.
   redactValue(parsed);
-  hideVendorValue(text);
+  store(text);
   return REDACTION;
 }
 
 /** Counts, limits and has_ flags stay readable, so a number or boolean is hidden only under a name that is itself a secret. */
 const SECRET_NAME = /^(?!(?:has|is|ask|can|use|allow|show|needs?|requires?|max|min|num)[-_])(?:[a-z0-9]+[-_])*(?:password|passphrase|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|ssh[-_]?key[-_](?:data|unlock)|authorization)$/i;
 
+/** A boolean or null is never a secret, and a number only under a name that is itself a secret. */
+export function readableValue(field: string, value: unknown): boolean {
+  return value === null || typeof value === "boolean" || typeof value === "number" && !SECRET_NAME.test(field);
+}
+
 function hiddenField(field: string, credential: boolean, value?: unknown): boolean {
-  // A boolean or null is never a secret, and a number only under a name that is itself a secret.
-  if (value === null || typeof value === "boolean" || typeof value === "number" && !SECRET_NAME.test(field)) return false;
+  if (readableValue(field, value)) return false;
   if (!isSensitiveKey(field) && !(credential && field === "inputs")) return false;
   return !showing() || ACCESS_TOKEN_KEY.test(field);
 }
@@ -319,7 +470,7 @@ export function redactValue(value: unknown, key = "", ancestors = new WeakSet<ob
       if (trusted?.has(field)) return [field, raw];
       if (!hiddenField(field, credential, raw)) return [field, redactValue(raw, field, ancestors)];
       // Access tokens stay hidden with the switch on, so hiding one is not announced.
-      if (ACCESS_TOKEN_KEY.test(field)) eachLeaf(raw, store);
+      if (ACCESS_TOKEN_KEY.test(field)) eachLeaf(raw, registerSecret);
       else hideVendorValue(raw);
       return [field, REDACTION];
     }));
@@ -353,8 +504,8 @@ export function registerSensitiveValues(value: unknown): void {
     const trusted = trustedFields.get(entry);
     for (const [key, raw] of Object.entries(entry)) {
       if (trusted?.has(key)) continue;
-      if (hiddenField(key, credential, raw)) eachLeaf(raw, store);
-      else if (key === "extra_vars" && typeof raw === "string" && !showing()) {
+      if (hiddenField(key, credential, raw)) eachLeaf(raw, ACCESS_TOKEN_KEY.test(key) ? registerSecret : store);
+      else if (key === "extra_vars" && typeof raw === "string") {
         const before = vendorHidden;
         redactExtraVars(raw);
         vendorHidden = before;
@@ -363,12 +514,12 @@ export function registerSensitiveValues(value: unknown): void {
   }
 }
 
-/** What the caller sends is hidden as a whole value or a whole word, never inside other text, whatever the switch says. */
+/** What the caller sends under a secret name is hidden as main hid it, whatever the switch says. */
 export function registerSentValues(value: unknown): void {
   const pending = [value];
   const seen = new WeakSet<object>();
   const leaves = (item: unknown): void => {
-    if (typeof item === "string" || typeof item === "number") registerCallerSecret(String(item));
+    if (typeof item === "string") registerCallerSecret(item);
     else if (item !== null && typeof item === "object" && !seen.has(item)) {
       seen.add(item);
       Object.values(item).forEach(leaves);
@@ -392,14 +543,19 @@ export function rawOutput(value: string): Record<string, unknown> {
   return { [RAW_OUTPUT]: value };
 }
 
+/** Announced only while a `***` is still printed, so a value hidden in a part that was cut away is not. */
+export function announceHidden(printed: string): boolean {
+  return vendorSecretsHidden() && printed.includes(REDACTION);
+}
+
 /** The final pass over a command result, which also announces hidden vendor secrets once. */
 export function redactResult(result: string | Record<string, unknown>): string | Record<string, unknown> {
   if (typeof result === "string" || RAW_OUTPUT in result) {
     const text = typeof result === "string" ? redact(result) : result[RAW_OUTPUT] as string;
-    return vendorSecretsHidden() ? `${text}${text.endsWith("\n") || text === "" ? "" : "\n"}secrets: ${SECRETS_NOTICE}\n` : text;
+    return announceHidden(text) ? `${text}${text.endsWith("\n") || text === "" ? "" : "\n"}secrets: ${SECRETS_NOTICE}\n` : text;
   }
   const section = (label: string, render: () => unknown) => label === "dry_run" ? hidingSecrets(render) : render();
   for (const [label, value] of Object.entries(result)) section(label, () => registerSensitiveValues(value));
   const redacted = Object.fromEntries(Object.entries(result).map(([label, value]) => [label, section(label, () => redactValue(value, label))]));
-  return vendorSecretsHidden() ? { ...redacted, secrets: SECRETS_NOTICE } : redacted;
+  return announceHidden(JSON.stringify(redacted)) ? { ...redacted, secrets: SECRETS_NOTICE } : redacted;
 }

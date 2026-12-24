@@ -161,4 +161,41 @@ describe("secrets the controller returns", () => {
   it("an environment profile without AWX_AXI_SHOW_SECRETS hides them", async () => {
     expect((await get({ AUTH_LDAP_BIND_PASSWORD: "synthetic-vendor-secret" })).stdout).not.toContain("synthetic-vendor-secret");
   });
+
+  it("access tokens are stored like the tool's own token, so their base64 form is hidden too, also inside extra_vars with the switch on", async () => {
+    const token = "synthetic-access-token-1234";
+    const echoed = Buffer.from(`Bearer ${token}`).toString("base64");
+    const listed = await get({ results: [{ token, note: `header ${echoed}` }] }, shown());
+    expect(listed.stdout).toContain("***,header QmVhcmVyIH***");
+    expect(listed.stdout).not.toContain(token);
+    const vars = await get({ extra_vars: "access_token: synthetic-at-123\ntoken: synthetic-tk-456\nauthorization: synthetic-bearer-789\ndb_password: synthetic-shown" }, shown());
+    expect(vars.stdout).toContain("synthetic-shown");
+    for (const hidden of ["synthetic-at-123", "synthetic-tk-456", "synthetic-bearer-789"]) expect(vars.stdout).not.toContain(hidden);
+  });
+
+  it("serialized extra_vars holding only $encrypted$ or the caller's own secret need no notice", async () => {
+    expect(notices((await get({ extra_vars: "db_password: $encrypted$\nrelease: next" })).stdout)).toBe(0);
+    const run = await runCli(["api", "post", "job_templates/7/launch/", "--body-file", (() => {
+      const file = join(scratch(), "body.json");
+      writeFileSync(file, JSON.stringify({ extra_vars: "db_password: synthetic-caller-pass" }), { mode: 0o600 });
+      return file;
+    })()], { env: env(), script: [{ status: 201, body: { job: 5, extra_vars: "db_password: synthetic-caller-pass" } }] });
+    expect(run.stdout).toContain("extra_vars: ***");
+    expect(notices(run.stdout)).toBe(0);
+  });
+
+  it("stdout is redacted before --tail cuts it, and only a value hidden in the kept lines is announced", async () => {
+    const stdout = (content: string, tail: string) => runCli(["ad-hoc", "stdout", "401", "--tail", tail], { env: env(), script: [{ status: 200, body: { content, range: { start: 0, end: 5, absolute_end: 5 } } }] });
+    const key = await stdout("-----BEGIN RSA PRIVATE KEY-----\nSYNTHETICKEYBODY\n-----END RSA PRIVATE KEY-----\nlast line\n", "3");
+    expect(key.stdout).not.toContain("SYNTHETICKEYBODY");
+    expect(key.stdout).toContain("***\nlast line");
+    expect(key.stdout).toContain("lines: 2-5 of 5");
+    const url = "clone https://user:synthetic-scm-pass@git.example.test/repo";
+    const cut = await stdout(`${url}\nsecond\nthird\n`, "2");
+    expect(cut.stdout).toContain("second\nthird");
+    expect(notices(cut.stdout)).toBe(0);
+    const kept = await stdout(`first\n${url}\n`, "1");
+    expect(kept.stdout).toContain("https://***@git.example.test/repo");
+    expect(notices(kept.stdout)).toBe(1);
+  });
 });

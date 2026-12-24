@@ -7,7 +7,7 @@
  */
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
-import { hideCallerWords, isSensitiveKey, redact, redactValue, SECRETS_NOTICE, vendorSecret, vendorSecretsHidden } from "./redact.js";
+import { announceHidden, isSensitiveKey, redact, redactValue, SECRETS_NOTICE, vendorSecret } from "./redact.js";
 import type { ResponseDiagnostics } from "../response-diagnostics.js";
 
 /**
@@ -51,8 +51,7 @@ export function formatError(error: unknown, diagnostics?: ResponseDiagnostics): 
     const details =
       error instanceof AwxAxiError ? error.details : ({} as const);
     const output: Record<string, unknown> = {
-      // The vendor may echo what the caller sent in its error, so the caller's secrets are hidden as whole words.
-      error: hideCallerWords(error.message),
+      error: error.message,
       code: error.code,
       ...details,
       ...diagnostics?.forError(error),
@@ -62,7 +61,7 @@ export function formatError(error: unknown, diagnostics?: ResponseDiagnostics): 
     }
     const redacted = redactValue(output) as Record<string, unknown>;
     return {
-      output: `${encode({ ...redacted, code: error.code, ...(vendorSecretsHidden() ? { secrets: SECRETS_NOTICE } : {}) })}\n`,
+      output: `${encode({ ...redacted, code: error.code, ...(announceHidden(JSON.stringify(redacted)) ? { secrets: SECRETS_NOTICE } : {}) })}\n`,
       exitCode: USAGE_ERROR_CODES.includes(error.code) ? 2 : 1,
     };
   }

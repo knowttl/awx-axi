@@ -20,7 +20,7 @@ import {
   type SubcommandInput,
   type SubcommandSpec,
 } from "../../core/registry.js";
-import type { AwxResponse, Query } from "../../core/transport.js";
+import { routeForms, type AwxResponse, type Query } from "../../core/transport.js";
 
 const SAFE_PATH = /^[A-Za-z0-9_.~%@+/-]+$/;
 const LAUNCH_PASSWORD_FIELDS = new Set([
@@ -145,10 +145,11 @@ function writePlan(method: HttpMutationMethod) {
   return function* (input: SubcommandInput): Plan<DomainResult> {
     const path = parsePath(input.args[0] as string, method.toLowerCase());
     const body = readBody(input.flags);
-    const normalized = decodeURIComponent(path).toLowerCase().replace(/\/$/, "");
-    const bulkLaunch = BULK_LAUNCH_PATH.test(normalized);
-    const startsRun = bulkLaunch || /(?:^|\/)launch$/.test(normalized) ||
-      (method === "POST" && (PASSWORD_RELAUNCH_PATH.test(normalized) || AD_HOC_COLLECTION_PATH.test(normalized)));
+    // The path as written and as the controller reads it, so a suffix or escape never hides a launch.
+    const forms = routeForms(path) ?? [path.toLowerCase()];
+    const bulkLaunch = forms.some((form) => BULK_LAUNCH_PATH.test(form));
+    const startsRun = bulkLaunch || forms.some((form) => /(?:^|\/)launch$/.test(form) ||
+      (method === "POST" && (PASSWORD_RELAUNCH_PATH.test(form) || AD_HOC_COLLECTION_PATH.test(form))));
     const launchBodies = body === undefined ? [] : bulkLaunch && Array.isArray(body.jobs) ? [body, ...body.jobs] : [body];
     if (startsRun && launchBodies.some((launch) => launch !== null && typeof launch === "object" &&
       Object.keys(launch).some((key) => LAUNCH_PASSWORD_FIELDS.has(key) || key.startsWith("vault_password.")))) {

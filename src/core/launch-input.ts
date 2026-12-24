@@ -3,7 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 
 import { validationError } from "./errors.js";
 import { registerSecretValues } from "./redact.js";
-import { writeKindAllowed } from "./transport.js";
+import { switchHelp, writeKindAllowed } from "./transport.js";
 
 const PASSWORDS = "AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS";
 
@@ -15,7 +15,7 @@ export function credentialPasswordsAllowed(env: Record<string, string | undefine
 /** How to supply credential passwords, naming the switch only when it refused them. */
 export function credentialPasswordsHelp(env: Record<string, string | undefined>, input: string): string {
   if (credentialPasswordsAllowed(env)) return `Provide ${input} naming a private 0600 JSON file`;
-  return `${env[PASSWORDS] === undefined ? `Set ${PASSWORDS}=1` : `Unset ${PASSWORDS} or set it to 1`} and provide ${input} naming a private 0600 JSON file`;
+  return switchHelp(env, PASSWORDS, `and provide ${input} naming a private 0600 JSON file`);
 }
 
 export function parseExtraVars(raw: string | undefined): Record<string, unknown> {

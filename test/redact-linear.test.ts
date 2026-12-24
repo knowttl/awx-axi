@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { clearSecrets, hideCallerWords, isSensitiveKey, redact, redactValue, registerCallerSecret, registerSecret } from "../src/core/redact.js";
+import { clearSecrets, isSensitiveKey, redact, redactFrom, redactValue, registerCallerSecret, registerSecret } from "../src/core/redact.js";
 
 // The forms main used, kept here to prove the linear forms hide at least as much.
 const oldPem = (text: string) => text.replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, "***");
@@ -42,6 +42,19 @@ describe("redaction of private key blocks and JWTs", () => {
     const small = time(5_000);
     // A quadratic form takes about 100 times longer for 10 times the input; linear takes about 10.
     expect(time(50_000)).toBeLessThan(Math.max(100, small * 40));
+  });
+
+  it("redacts 1 MB of hostile text per pattern in under a second, also with long periodic secrets", () => {
+    registerSecret("a".repeat(4000));
+    registerSecret("ab");
+    registerSecret("synthetic/own+token=value");
+    registerCallerSecret("aaaaaaaaab");
+    registerCallerSecret("zz");
+    const megabyte = (unit: string) => unit.repeat(Math.ceil(2 ** 20 / unit.length)).slice(0, 2 ** 20);
+    for (const text of ["-----BEGIN RSA PRIVATE KEY-----", "-eyJ", "https://", "a://x@", "AccountKey=", "?sig=", "$encrypted$", "%2fab", "a", "ab", "zz ", "synthetic%2fown%2b"].map(megabyte)) {
+      const fastest = Math.min(...[0, 1, 2].map(() => { const start = performance.now(); redactFrom(text, text.length / 2); return performance.now() - start; }));
+      expect(fastest, text.slice(0, 20)).toBeLessThan(1000);
+    }
   });
 
   it("caches the ordered secrets, so many registered secrets stay fast", () => {
@@ -120,12 +133,13 @@ describe("own credential forms and readable numbers", () => {
     expect(redact("a synthetic%2fown%21token%28x%29 b")).toBe("a *** b");
   });
 
-  it("a caller secret is hidden only as a whole word or a whole value, never inside other text", () => {
-    registerCallerSecret("caller-pass");
-    expect(hideCallerWords("x caller-pass y caller-passing xcaller-pass")).toBe("x *** y caller-passing xcaller-pass");
-    expect(redact("x caller-pass y")).toBe("x caller-pass y");
-    expect(redactValue({ note: "caller-pass", other: "uses caller-pass" })).toEqual({ note: "***", other: "uses caller-pass" });
-    expect(redact(encodeURIComponent(Buffer.from("caller-pass").toString("base64")))).not.toBe("***");
+  it("a caller secret is hidden as main hid it, inside longer text and encoded, but has no base64 forms", () => {
+    registerCallerSecret("caller/pass");
+    expect(redact(`x caller/pass y caller/passing ${encodeURIComponent("caller/pass")} ${JSON.stringify("caller/pass")}`)).toBe('x *** y ***ing *** "***"');
+    expect(redactValue({ note: "caller/pass", other: "uses caller/pass" })).toEqual({ note: "***", other: "uses ***" });
+    expect(redact(Buffer.from("caller/pass").toString("base64"))).toBe(Buffer.from("caller/pass").toString("base64"));
+    registerCallerSecret("short");
+    expect(redact("short shorter")).toBe("*** shorter");
   });
 
   it("describing words before the secret word stay readable", () => {
