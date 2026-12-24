@@ -235,7 +235,7 @@ export function refusedWrite(method: string, route: string, response: { readonly
   let reason = describeAwxBody(response.body, response.status);
   // The controller may echo the request, so values the caller sent are hidden as whole words of the reason.
   // An empty reason adds nothing, so the message never ends in ": ".
-  if (reason === "") reason = undefined;
+  if (reason?.trim() === "") reason = undefined;
   if (reason !== undefined) reason = hideCallerWords(reason, sentValues(sent));
   // Cut only after redaction, so a secret is never shortened past recognition, and never through a marker.
   if (reason !== undefined && reason.length > 300) {

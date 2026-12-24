@@ -211,6 +211,24 @@ describe("secrets the controller returns", () => {
     expect(notices(run.stdout)).toBe(0);
   });
 
+  it.each([
+    ["an alias to a block scalar", "raw: &t |\n  synthetic-line-1\n  synthetic-line-2\ntoken: *t\n"],
+    ["an alias inside the token's value", "raw: &t synthetic-line-1\ntoken:\n  a: *t\n"],
+    ["an anchor named like the hidden marker", "raw: &** synthetic-line-1\ntoken: ***\n"],
+    ["a merge key", "raw: &r\n  k: synthetic-line-1\ntoken:\n  <<: *r\n"],
+    ["an alias as the key", "name: &k token\n*k : synthetic-line-1\n"],
+    ["a list as the key", "? [token, x]\n: synthetic-line-1\n"],
+    ["more nesting than the parser takes", `${"[".repeat(3000)}token synthetic-line-1${"]".repeat(3000)}`],
+  ])("with the switch on, extra_vars with %s are hidden whole", async (_kind, extraVars) => {
+    const run = await get({ extra_vars: extraVars }, shown());
+    expect(run.stdout).toContain("extra_vars: ***");
+    expect(run.stdout).not.toContain("synthetic-line");
+  });
+
+  it("with the switch on, extra_vars with an alias and no token stay readable", async () => {
+    expect((await get({ extra_vars: "raw: &t synthetic-shown\ncopy: *t" }, shown())).stdout).toContain("synthetic-shown");
+  });
+
   it("with the switch on, extra_vars that do not parse are hidden whole when they name a token", async () => {
     expect((await get({ extra_vars: "token: [synthetic-broken-token" }, shown())).stdout).toContain("extra_vars: ***");
     expect((await get({ extra_vars: "release: [synthetic-broken-shown" }, shown())).stdout).toContain("synthetic-broken-shown");

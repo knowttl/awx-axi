@@ -80,6 +80,8 @@ describe("error translation (design.md §9.3)", () => {
     configureVendorSecrets(true, false);
     try {
       expect(describeAwxBody({ token: ["synthetic-error-token"], password: ["synthetic-error-pass"] })).toBe("token: ***; password: synthetic-error-pass");
+      expect(describeAwxBody({ note: ["bad synthetic-second-token"], token: ["synthetic-second-token"] })).toBe("note: bad ***; token: ***");
+      expect(describeAwxBody({ detail: "bad synthetic-third-token", token: ["synthetic-third-token"] })).toBe("bad ***");
       expect(redact("echo synthetic-error-token")).toBe("echo ***");
     } finally {
       configureVendorSecrets(false, false);

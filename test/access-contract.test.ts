@@ -13,7 +13,7 @@ import { runCli } from "./support/run.js";
 async function runMain(argv: string[], env: Record<string, string>, script: RecordedExchange[]): Promise<string> {
   const chunks: string[] = [];
   const previous = process.exitCode;
-  await main({ argv, env, stdout: { write: (chunk) => chunks.push(chunk) }, createTransport: (runEnv) => {
+  await main({ argv, env: { HOME: scratch(), ...env }, stdout: { write: (chunk) => chunks.push(chunk) }, createTransport: (runEnv) => {
     requireCredential(runEnv);
     return new RecordedTransport(script, { env: runEnv });
   } });

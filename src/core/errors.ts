@@ -7,7 +7,7 @@
  */
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
-import { announceHidden, isSensitiveKey, redact, redactValue, secretFieldValue, SECRETS_NOTICE } from "./redact.js";
+import { announceHidden, isSensitiveKey, redact, redactValue, registerAccessTokens, secretFieldValue, SECRETS_NOTICE } from "./redact.js";
 import type { ResponseDiagnostics } from "../response-diagnostics.js";
 
 /**
@@ -166,6 +166,7 @@ export function describeAwxBody(
   }
 
   const record = body as Record<string, unknown>;
+  registerAccessTokens(record);
   const detail = record.detail;
   if (typeof detail === "string") {
     return redact(detail);

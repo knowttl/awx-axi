@@ -416,13 +416,14 @@ const CURSOR_WORDS = new Set(["next", "prev", "previous", "sync", "page", "conti
  * `token`, so prev_password and sync_secret stay secret.
  */
 function describedKey(key: string): boolean {
+  if (!/[a-z0-9]$/i.test(key)) return false;
   const words = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   for (const secret of SECRET_WORDS) {
     const tail = words.slice(-secret.length);
     if (tail.length !== secret.length || !secret.every((word, index) => tail[index] === word || index === secret.length - 1 && tail[index] === `${word}s`)) continue;
     const describer = words.at(-secret.length - 1) ?? "";
     if (!FLAG_WORDS.has(describer) && !(CURSOR_WORDS.has(describer) && secret[0] === "token")) return false;
-    return !SENSITIVE_KEY.test(words.slice(0, -secret.length - 1).join("_"));
+    return !words.includes("authorization") && !SENSITIVE_KEY.test(words.slice(0, -secret.length - 1).join("_"));
   }
   return false;
 }
@@ -442,16 +443,38 @@ function hasSensitiveKey(value: unknown, seen = new WeakSet<object>()): boolean 
  * Serialized `extra_vars` with the switch on: only access tokens are hidden.
  * Each token-named value is cut out of the text at its node's position, so a
  * block scalar, an escaped quote or a repeated key hides as well, and it is
- * stored as an own credential, so its other forms go too. Text that does not
- * parse is hidden whole when it names a token or authorization.
+ * stored as an own credential, so its other forms go too. Text whose tokens
+ * cannot be placed is hidden whole when it names a token or authorization.
  */
 function hideAccessTokenText(text: string): string {
-  const document = parseDocument(text, { uniqueKeys: false });
-  if (document.errors.length > 0) {
+  let ranges: [number, number][] | undefined;
+  try {
+    ranges = accessTokenRanges(text);
+  } catch {
+    // Text nested too deep for the parser is as unreadable as broken text.
+  }
+  if (ranges === undefined) {
     if (!/token|authorization/i.test(text)) return redact(text);
     registerSecret(text);
     return REDACTION;
   }
+  let result = text;
+  for (const [start, end] of ranges.sort(([a], [b]) => b - a)) result = `${result.slice(0, start)}${REDACTION}${result.slice(end)}`;
+  return redact(result);
+}
+
+/** YAML reads the marker of an already hidden value as an alias with this name. */
+const HIDDEN_ALIAS = REDACTION.slice(1);
+
+/** Where the token-named values stand, or undefined when an error, an alias or a key that is not plain leaves that open. */
+function accessTokenRanges(text: string): [number, number][] | undefined {
+  const document = parseDocument(text, { uniqueKeys: false });
+  let open = document.errors.length > 0;
+  visit(document, {
+    Node(_, node) { if (isAlias(node) ? node.source !== HIDDEN_ALIAS : node.anchor === HIDDEN_ALIAS) open = true; },
+    Pair(_, pair) { open ||= pair.key !== null && !isScalar(pair.key); },
+  });
+  if (open) return undefined;
   const ranges: [number, number][] = [];
   visit(document, {
     Pair(_, pair) {
@@ -460,13 +483,11 @@ function hideAccessTokenText(text: string): string {
       if (!ACCESS_TOKEN_KEY.test(field) || !isSensitiveKey(field) || isScalar(pair.value) && readableValue(field, pair.value.value)) return;
       const [start, end] = pair.value.range;
       ranges.push([start, start + text.slice(start, end).trimEnd().length]);
-      eachLeaf(isAlias(pair.value) ? pair.value.resolve(document)?.toJSON() : pair.value.toJSON(), registerSecret);
+      eachLeaf(pair.value.toJSON(), (leaf) => { if (leaf !== HIDDEN_ALIAS) registerSecret(leaf); });
       return visit.SKIP;
     },
   });
-  let result = text;
-  for (const [start, end] of ranges.sort(([a], [b]) => b - a)) result = `${result.slice(0, start)}${REDACTION}${result.slice(end)}`;
-  return redact(result);
+  return ranges;
 }
 
 function redactExtraVars(text: string): string {
@@ -531,6 +552,11 @@ export function secretFieldValue(field: string, value: unknown, render: (value: 
   if (!ACCESS_TOKEN_KEY.test(field)) return vendorSecret(value, render);
   eachLeaf(value, registerSecret);
   return REDACTION;
+}
+
+/** Stores the access tokens of a controller message first, so an echo in any other field of it is hidden too. */
+export function registerAccessTokens(record: Record<string, unknown>): void {
+  for (const [field, value] of Object.entries(record)) if (ACCESS_TOKEN_KEY.test(field) && isSensitiveKey(field)) eachLeaf(value, registerSecret);
 }
 
 /** One secret-bearing value the controller returned, hidden unless the switch shows it. */
