@@ -104,7 +104,9 @@ There every name that contains a secret word hides its value whatever the type, 
 Numbers and booleans inside a hidden or sent secret are then hidden elsewhere in the output too.
 Resource data and logs can still contain sensitive operational content.
 A name hidden this way hides everything under it, and `extra_vars` text in it is read for its secrets too, so an echo of one elsewhere is hidden.
-Stored secrets and the secret parts of private key blocks, JWTs, `$encrypted$` values, `AccountKey=` and `sig=` values and URL credentials are all found in the original text and hidden together, so hiding one never uncovers another.
+Stored secrets and the secret parts of private key blocks, JWTs, `$encrypted$` values, `AccountKey=` and `sig=` values and URL credentials are all hidden together.
+Such a part is looked for by its keyword in the original text, and text hidden before it can only make it longer, so one more known secret never uncovers other text.
+A private key block ends at the first END line no other secret touches, or at the last END line when there is none, so text between two blocks can be hidden too.
 In text values, the tool's own credential, the caller's secrets and secrets the controller returns, when at least eight characters long, are masked wherever they occur, including inside longer words, also in their URL-encoded and JSON-escaped forms.
 The own credential is also masked in its RFC 3986 percent form, with `/` written as `\/` also together with JSON escapes, JSON-escaped with non-ASCII characters written as `\uXXXX`, and from eight bytes on in its base64 and base64url forms, with percent and `\u` escapes matched in any letter case.
 A short own credential is also found right after a `%` or a partial percent escape, and overlapping secrets are hidden together, so no part of either is left.

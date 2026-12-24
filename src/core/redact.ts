@@ -235,7 +235,7 @@ export function vendorSecretsHidden(): boolean {
 }
 
 function orderedSecrets(): (Stored & { form: Form })[] {
-  ordered ??= [...secrets].sort(([a], [b]) => b.length - a.length).map(([text, stored]) => ({ form: compileForm(text), ...stored }));
+  ordered ??= [...secrets].sort(([a, first], [b, second]) => Number(second.long) - Number(first.long) || b.length - a.length).map(([text, stored]) => ({ form: compileForm(text), ...stored }));
   return ordered;
 }
 
@@ -286,61 +286,148 @@ function exactMatches(text: string, pattern: string, visit: (start: number) => v
 }
 
 /** A part of the text to hide. The tail after `$encrypted$` goes without a marker of its own. */
-interface Hit { readonly start: number; end: number; readonly tail?: boolean }
+interface Hit { readonly start: number; end: number; readonly tail?: boolean | undefined }
 
 /**
- * Every stored form and every one of `words`, longest first, found in the
- * original text, in text order, and marked in `quiet` when it is never announced. A short form
- * and one of `words` is a whole word, where text already hidden counts as `***`
- * as it did when each form was replaced in turn.
+ * Every stored form and every one of `words`, found in the original text,
+ * marked in `hidden`, and in `quiet` when it is never announced. A short form
+ * and one of `words` is a whole word, where text already hidden counts as
+ * `***`. So the forms that match anywhere go first, and the others run again
+ * while one of them may have freed another. The bound keeps the time linear.
  */
-function storedHits(text: string, quiet: Uint8Array, words: readonly string[]): Hit[] {
-  const hidden = new Uint8Array(text.length);
+function storedHits(text: string, hidden: Uint8Array, quiet: Uint8Array, words: readonly string[]): Hit[] {
   const hits: Hit[] = [];
   const free = (at: number, before: boolean) => hidden[before ? at - 1 : at] === 1 || !wordAt(text, at, before);
-  const extra = words.filter(Boolean).map((word) => ({ form: compileForm(word), long: false, credential: false, quiet: true }));
-  const forms = extra.length === 0 ? orderedSecrets() : [...orderedSecrets(), ...extra].sort((a, b) => b.form.text.length - a.form.text.length);
-  for (const { form, long, credential, quiet: silent } of forms) {
-    const length = form.text.length;
-    let marked = 0;
-    let last: Hit | undefined;
-    const visit = (start: number) => {
-      const end = start + length;
-      if (!long && (!free(end, false) || !free(start, true) && !(credential && /%[0-9a-f]{0,2}$/i.test(text.slice(Math.max(0, start - 3), start))))) return;
-      if (last !== undefined && start < last.end) last.end = end;
-      else hits.push(last = { start, end });
-      hidden.fill(1, Math.max(start, marked), end);
-      if (silent) quiet.fill(1, Math.max(start, marked), end);
-      marked = Math.max(marked, end);
-    };
-    if (form.anyCase.size === 0) exactMatches(text, form.text, visit);
-    else for (let at = text.indexOf(form.anchor, form.offset); at !== -1; at = text.indexOf(form.anchor, at + 1)) if (formAt(text, at - form.offset, form)) visit(at - form.offset);
-  }
-  return hits.sort((a, b) => a.start - b.start);
-}
-
-/** Private key blocks, in one pass: each BEGIN closes at the nearest END after it. */
-function privateKeyHits(text: string): Hit[] {
-  const begin = /-----BEGIN [^-]*PRIVATE KEY-----/g;
-  const close = /-----END [^-]*PRIVATE KEY-----/g;
-  const hits: Hit[] = [];
-  for (let match = begin.exec(text); match !== null; match = begin.exec(text)) {
-    close.lastIndex = begin.lastIndex;
-    // No END after this BEGIN means none after any later BEGIN either.
-    if (!close.test(text)) break;
-    hits.push({ start: match.index, end: close.lastIndex });
-    begin.lastIndex = close.lastIndex;
+  let forms = [...orderedSecrets(), ...words.filter(Boolean).map((word) => ({ form: compileForm(word), long: false, credential: false, quiet: true }))];
+  for (let pass = 0; pass < 4 && forms.length > 0; pass++) {
+    let grew = false;
+    for (const { form, long, credential, quiet: silent } of forms) {
+      let last: Hit | undefined;
+      const visit = (start: number) => {
+        const end = start + form.text.length;
+        if (!long && (!free(end, false) || !free(start, true) && !(credential && /%[0-9a-f]{0,2}$/i.test(text.slice(Math.max(0, start - 3), start))))) return;
+        const first = Math.max(start, last?.end ?? 0);
+        const fresh = !long && hidden.subarray(first, end).includes(0);
+        grew ||= fresh;
+        if (pass > 0 && !fresh) return;
+        hidden.fill(1, first, end);
+        if (silent) quiet.fill(1, first, end);
+        if (last !== undefined && start < last.end) last.end = end;
+        else hits.push(last = { start, end });
+      };
+      if (form.anyCase.size === 0) exactMatches(text, form.text, visit);
+      else for (let at = text.indexOf(form.anchor, form.offset); at !== -1; at = text.indexOf(form.anchor, at + 1)) if (formAt(text, at - form.offset, form)) visit(at - form.offset);
+    }
+    forms = grew ? forms.filter(({ long }) => !long) : [];
   }
   return hits;
 }
 
-/** JWTs, matched as one run per candidate so a long dot-free run is scanned once. */
-function jwtHits(text: string): Hit[] {
-  return matchHits(text, /\beyJ[\w-]+(?:\.[\w-]+\.[\w-]+)?/g).filter(({ start, end }) => text.slice(start, end).includes("."));
+/**
+ * The next character from a position on that matches `stop` and is not hidden.
+ * A dot always counts, because a JWT needs its dots. Positions never go back,
+ * so the whole text is read once.
+ */
+function nextStop(text: string, hidden: Uint8Array, stop: RegExp): (from: number) => number {
+  let end = -1;
+  return (from) => {
+    if (from <= end) return end;
+    stop.lastIndex = from;
+    for (end = text.length; stop.test(text);) {
+      if (hidden[stop.lastIndex - 1] === 1 && text[stop.lastIndex - 1] !== ".") continue;
+      end = stop.lastIndex - 1;
+      break;
+    }
+    return end;
+  };
 }
 
-function matchHits(text: string, pattern: RegExp, tail = false): Hit[] {
-  return Array.from(text.matchAll(pattern), ({ index, 0: match }) => ({ start: index, end: index + match.length, tail }));
+/** The BEGIN or END lines of private keys. A dash inside the label counts only when it is hidden. */
+function keyLines(text: string, hidden: Uint8Array, word: "BEGIN" | "END"): Hit[] {
+  const dash = nextStop(text, hidden, /-/g);
+  const close = "PRIVATE KEY-----";
+  const lines: Hit[] = [];
+  let at = 0;
+  for (const { index, 0: open } of text.matchAll(new RegExp(`-----${word} `, "g"))) {
+    const label = index + open.length;
+    if (at < label) at = text.indexOf(close, label);
+    if (at === -1) break;
+    if (dash(label) >= at) lines.push({ start: index, end: at + close.length });
+  }
+  return lines;
+}
+
+/**
+ * Private key blocks. Each BEGIN closes at the nearest END after it that no
+ * stored secret touches, or at the last END when a secret touches them all, so
+ * one more secret never makes a block shorter.
+ */
+function privateKeyHits(text: string, hidden: Uint8Array): Hit[] {
+  const ends = keyLines(text, hidden, "END");
+  const clear = ends.filter(({ start, end }) => !hidden.subarray(start, end).includes(1));
+  let next = 0;
+  return keyLines(text, hidden, "BEGIN").flatMap(({ start, end: from }) => {
+    while (next < clear.length && clear[next]!.start < from) next++;
+    const close = clear[next] ?? ends.at(-1);
+    return close !== undefined && close.start >= from ? [{ start, end: close.end }] : [];
+  });
+}
+
+function wordEdge(text: string, hidden: Uint8Array, at: number): boolean {
+  return at === 0 || hidden[at - 1] === 1 || !/\w/.test(text[at - 1]!);
+}
+
+function jwtHits(text: string, hidden: Uint8Array): Hit[] {
+  const [first, second, third] = [0, 1, 2].map(() => nextStop(text, hidden, /[^\w-]/g)) as [(from: number) => number, (from: number) => number, (from: number) => number];
+  const hits: Hit[] = [];
+  for (const { index: start } of text.matchAll(/eyJ/g)) {
+    if (!wordEdge(text, hidden, start)) continue;
+    const one = first(start + 3);
+    if (one === start + 3 || text[one] !== ".") continue;
+    const two = second(one + 1);
+    if (two === one + 1 || text[two] !== ".") continue;
+    const end = third(two + 1);
+    if (end > two + 1) hits.push({ start, end });
+  }
+  return hits;
+}
+
+/** The value after each `keyword`, up to the next visible `stop`, or up to the last `@` before it. */
+function valueHits(keyword: RegExp, stop: RegExp, { word = false, at = false, tail = false } = {}) {
+  return (text: string, hidden: Uint8Array): Hit[] => {
+    const next = nextStop(text, hidden, stop);
+    const hits: Hit[] = [];
+    let run = -1;
+    let sign = -1;
+    for (const { index, 0: match } of text.matchAll(keyword)) {
+      if (word && !wordEdge(text, hidden, index)) continue;
+      const start = index + match.length;
+      let end = next(start);
+      if (at) {
+        if (end !== run) sign = start + text.slice(start, end).lastIndexOf("@");
+        run = end;
+        end = sign;
+      }
+      if (end > start) hits.push({ start, end, tail });
+    }
+    return hits;
+  };
+}
+
+/**
+ * Anything trailing AWX's own marker for a value it already replaced. Inside
+ * URL credentials the URL pattern already hid it, so the host stays readable.
+ * That needs that pattern to run and the scheme and the `@` in plain sight, so
+ * more hidden text never hides less.
+ */
+function encryptedHits(text: string, hidden: Uint8Array): Hit[] {
+  const urls = showing() ? [] : Array.from(text.matchAll(/(?<=[a-z]):\/\/[^\s/@]*@/gi), ({ index, 0: match }) => ({ start: index, end: index + match.length }))
+    .filter(({ start, end }) => !hidden.subarray(start - 1, start + 3).includes(1) && hidden[end - 1] === 0);
+  let next = 0;
+  return valueHits(/\$encrypted\$/g, /[\s"'&]/g, { tail: true })(text, hidden).filter(({ start }) => {
+    while (next < urls.length && urls[next]!.end <= start) next++;
+    return next === urls.length || start < urls[next]!.start;
+  });
 }
 
 /**
@@ -354,61 +441,41 @@ function matchHits(text: string, pattern: RegExp, tail = false): Hit[] {
  *   before the path, because a password may itself contain `@`. The pattern
  *   finds `://` first and then looks back for the scheme, because starting at
  *   the scheme is quadratic on long alphanumeric runs.
- * - Anything trailing AWX's own marker for a value it already replaced.
  */
-interface Pattern { readonly hits: (text: string) => Hit[]; readonly vendor?: true }
-const patterns = (userinfo: RegExp): readonly Pattern[] => [
+const PATTERNS: readonly { readonly hits: (text: string, hidden: Uint8Array) => Hit[]; readonly vendor?: true }[] = [
   { hits: privateKeyHits },
   { hits: jwtHits },
-  { hits: (text) => matchHits(text, /(?<=\bAccountKey=)[^;\s]+/gi), vendor: true },
-  { hits: (text) => matchHits(text, /(?<=[?&]sig=)[^&\s]+/gi), vendor: true },
-  { hits: (text) => matchHits(text, userinfo), vendor: true },
-  { hits: (text) => matchHits(text, /(?<=\$encrypted\$)[^\s"'&]+/g, true) },
+  { hits: valueHits(/AccountKey=/gi, /[;\s]/g, { word: true }), vendor: true },
+  { hits: valueHits(/[?&]sig=/gi, /[&\s]/g), vendor: true },
+  { hits: valueHits(/(?<=[a-z][a-z0-9+.-]*):\/\//gi, /[\s/]/g, { at: true }), vendor: true },
+  { hits: encryptedHits },
 ];
-const PATTERNS = patterns(/(?<=[a-z][a-z0-9+.-]*:\/\/)[^\s/]+(?=@)/gi);
-/** The patterns of version 0.2, whose userinfo ran to the first `@` only, which leaves the `$encrypted$` pattern more text. */
-const FIRST_PATTERNS = patterns(/(?<=[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+(?=@)/gi);
-
-/** The text with every part, given in text order, blanked at the same length, or only the characters in them that end a pattern. */
-function blanked(text: string, hits: readonly Hit[], ends = false): string {
-  let result = "";
-  let done = 0;
-  for (const { start, end } of hits) {
-    if (end <= done) continue;
-    const from = Math.max(start, done);
-    result += text.slice(done, from) + (ends ? text.slice(from, end).replace(/[\s/;&"']/g, "*") : "*".repeat(end - from));
-    done = end;
-  }
-  return result + text.slice(done);
-}
 
 /**
- * Every part of the text to hide, in the coordinates of the original. The
- * patterns run in turn over the original, so a stored secret such as `https`
- * or `-5-` never takes away text a pattern needs. They also run over the text
- * with the stored secrets blanked, as earlier versions replaced those first,
- * and with only the separators in them blanked, since a stored secret that
- * holds a space would otherwise end a pattern early.
+ * Every part of the text to hide, in the coordinates of the original.
+ *
+ * The stored secrets and then each pattern add to one mask of hidden
+ * characters, in the order version 0.2 replaced them. A pattern looks for its
+ * keyword in the original text, so a stored secret never takes one away. The
+ * mask can only help a match: a hidden character is a word edge and never ends
+ * a value. So every step hides at least as much when more is hidden before it,
+ * and one more secret never makes other text visible.
  */
 function hiddenParts(text: string, from: number, words: readonly string[]): Hit[] {
+  const hidden = new Uint8Array(text.length);
   const quiet = new Uint8Array(text.length);
-  const stored = storedHits(text, quiet, words);
-  const hits = [...stored];
-  const replaced = blanked(text, stored);
-  const runs = [...new Set([text, replaced, blanked(text, stored, true)])].map((start) => ({ start, rules: PATTERNS }));
-  if (replaced.includes("$encrypted$")) runs.push({ start: replaced, rules: FIRST_PATTERNS });
-  for (const { start: first, rules } of runs) {
-    let seen = first;
-    for (const { hits: find, vendor } of rules) {
-      if (vendor && showing()) continue;
-      const found = find(seen);
-      for (const hit of found) {
-        const { start, end } = hit;
-        if (!vendor) quiet.fill(1, start, end);
-        else if (start >= from && quiet.subarray(start, end).includes(0)) noteVendor(text.slice(start, end));
-        hits.push(hit);
-      }
-      if (found.length > 0) seen = blanked(seen, found);
+  const hits = storedHits(text, hidden, quiet, words);
+  for (const { hits: find, vendor } of PATTERNS) {
+    if (vendor && showing()) continue;
+    let last: Hit | undefined;
+    for (const { start, end, tail } of find(text, hidden)) {
+      const first = Math.max(start, last?.end ?? 0);
+      if (first >= end) continue;
+      if (!vendor) quiet.fill(1, first, end);
+      else if (first >= from && quiet.subarray(first, end).includes(0)) noteVendor(text.slice(first, end));
+      hidden.fill(1, first, end);
+      if (last !== undefined && start < last.end) last.end = end;
+      else hits.push(last = { start, end, tail });
     }
   }
   return hits;
@@ -435,7 +502,7 @@ function redactTracked(text: string, from: number, words: readonly string[] = []
   const edits: Edit[] = [];
   let result = "";
   let done = 0;
-  let open: { start: number; end: number; tail?: boolean } | undefined;
+  let open: Hit | undefined;
   const close = () => {
     if (open === undefined) return;
     const marker = open.tail ? "" : REDACTION;

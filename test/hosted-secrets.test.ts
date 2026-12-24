@@ -168,6 +168,86 @@ describe("a stored secret never takes away text a pattern needs", () => {
     for (const env of [hosted, plain]) expect(await post(403, { ...secrets, detail }, env)).not.toContain("synthetic-X");
   });
 
+  it.each([
+    ["overlapping secrets that hold ://", { a_password: "//deploy-bot", b_password: "deploy-bot:pa/ss-word", url: "https://deploy-bot:pa/ss-wordTOPVALUE1@git.example/r" }],
+    ["overlapping secrets that hold a slash", { a_path_token: "/bot", b_password: "bot:pa/ss", url: "https://bot:pa/ssTOPVALUE1@git.example/r" }],
+    ["AccountKey", { settings_secret: { extra_vars: "password: AccountKey" }, password: "hunter22x", note: "hunter22xAccountKey=TOPVALUE1 end" }],
+    ["the start of a JWT", { settings_secret: { extra_vars: "password: eyJhbGciOi" }, password: "hunter22x", note: "hunter22xeyJhbGciOi.eyJzdWIiOi.TOPVALUE1 end" }],
+    ["a URL scheme", { settings_secret: { extra_vars: "password: \"https://\"" }, password: "pa/ss-word", note: "https://TOPVALUE1:pa/ss-word@host/x" }],
+    ["BEGIN", { settings_secret: { extra_vars: "password: BEGIN" }, password: "my-own-key", note: "-----BEGIN my-own-key PRIVATE KEY-----TOPVALUE1-----END my-own-key PRIVATE KEY-----" }],
+  ])("a stored secret that covers a keyword does not end its match: %s", async (_kind, body) => {
+    for (const env of [hosted, plain]) {
+      for (const stdout of [await get(body, env), await templateNode({ extra_data: JSON.stringify(body) }, env)]) {
+        expect(stdout).toContain("***");
+        expect(stdout).not.toContain("TOPVALUE1");
+      }
+    }
+  });
+
+  it("a keyword that a later host, prompt or answer brings as a secret does not end its match", async () => {
+    const note = "hunter22xAccountKey=TOPVALUE1 end";
+    const host = (id: number, variables: unknown) => [{ status: 200, body: { id, name: `h${id}`, inventory: 1, enabled: true } }, { status: 200, body: { count: 0, next: null, results: [] } }, { status: 200, body: variables }, { status: 200, body: {} }];
+    for (const env of [hosted, plain]) {
+      const outputs = [
+        (await runCli(["host", "inspect", "1,2"], { env, script: [...host(1, { password: "hunter22x", note }), ...host(2, { password: "AccountKey" })] })).stdout,
+        await templateNode({ extra_data: "db_password: AccountKey\n", survey_passwords: { a_password: "hunter22x" }, limit: note }, env),
+      ];
+      for (const status of [401, 403]) outputs.push((await runCli(["api", "post", "things/", "--body-file", privateFile({ password: "hunter22x", name: "n" })], { env, script: [{ status, body: { detail: note, password: "AccountKey" } }] })).stdout);
+      for (const stdout of outputs) {
+        expect(stdout).toContain("*** end");
+        expect(stdout).not.toContain("TOPVALUE1");
+      }
+    }
+  });
+
+  it("one more secret never makes a hidden word visible, over 10000 seeded texts", () => {
+    const random = mulberry32(129);
+    const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+    const glue = ["hunter22x", "x", "pa/ss", "a b", "x;y", "-", "5", "/", "@", " ", "&", ".", "\n", "\"", "my-own-key ", "RSA "];
+    const keywords = ["https://", "://", "AccountKey=", "?sig=", "$encrypted$", "eyJa.b.c", "eyJa.b.", "eyJ", "-----BEGIN ", "-----END ", "PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"];
+    let hidden = 0;
+    for (let round = 0; round < 10_000; round++) {
+      let words = 0;
+      const pieces = Array.from({ length: 2 + Math.floor(random() * 4) }, () => [random() < 0.5 ? `Z${words++}Z` : pick(glue), pick(keywords), random() < 0.7 ? `Z${words++}Z` : pick(glue)]).flat();
+      const text = pieces.join("");
+      // Mostly a keyword or the piece before it, alone or with what follows, so secrets overlap and cover keywords.
+      const near = (at: number) => pieces.slice(at, at + 1 + Math.floor(random() * 2)).join("");
+      const secret = () => random() < 0.2
+        ? text.slice(Math.floor(random() * text.length)).slice(0, 1 + Math.floor(random() * 12))
+        : near(3 * Math.floor(random() * pieces.length / 3) + (random() < 0.5 ? 0 : 1));
+      const secrets = Array.from({ length: Math.floor(random() * 4) }, secret);
+      const more = [...secrets];
+      more.splice(Math.floor(random() * (secrets.length + 1)), 0, secret());
+      const [before, after] = [secrets, more].map((known) => {
+        clearSecrets();
+        registerSensitiveValues({ password: known });
+        return redact(text);
+      }) as [string, string];
+      for (let word = 0; word < words; word++) if (!before.includes(`Z${word}Z`)) {
+        hidden++;
+        if (after.includes(`Z${word}Z`)) expect.unreachable(JSON.stringify({ text, secrets, more, before, after }));
+      }
+    }
+    expect(hidden).toBeGreaterThan(10_000);
+  });
+
+  it("an $encrypted$ value in URL credentials is hidden also when they are shown or a secret covers the scheme", () => {
+    const url = "https://user:$encrypted$synthetic-X@host/repo";
+    expect(redact(url)).toBe("https://***@host/repo");
+    registerSensitiveValues({ password: "https" });
+    expect(redact(url)).not.toContain("synthetic-X");
+    clearSecrets();
+    configureVendorSecrets(true, false);
+    expect(redact(url)).not.toContain("synthetic-X");
+  });
+
+  it("a private key block with another key's dashed END in it still ends at its own", () => {
+    const block = "-----BEGIN RSA PRIVATE KEY-----a-----END my-own-key PRIVATE KEY-----synthetic-X-----END RSA PRIVATE KEY----- kept";
+    expect(redact(block)).toBe("*** kept");
+    registerSensitiveValues({ password: "my-own-key" });
+    expect(redact(block)).toBe("*** kept");
+  });
+
   it("hides every word that replacing the stored secrets first, as 0.2 did, hides, over 4000 seeded texts", () => {
     configureVendorSecrets(false, false, true);
     const random = mulberry32(128);
