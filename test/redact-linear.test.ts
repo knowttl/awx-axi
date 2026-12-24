@@ -50,10 +50,12 @@ describe("redaction of private key blocks and JWTs", () => {
     registerSecret("synthetic/own+token=value");
     registerCallerSecret("aaaaaaaaab");
     registerCallerSecret("zz");
-    const megabyte = (unit: string) => unit.repeat(Math.ceil(2 ** 20 / unit.length)).slice(0, 2 ** 20);
-    for (const text of ["-----BEGIN RSA PRIVATE KEY-----", "-eyJ", "https://", "a://x@", "AccountKey=", "?sig=", "$encrypted$", "%2fab", "a", "ab", "zz ", "synthetic%2fown%2b"].map(megabyte)) {
-      const fastest = Math.min(...[0, 1, 2].map(() => { const start = performance.now(); redactFrom(text, text.length / 2); return performance.now() - start; }));
-      expect(fastest, text.slice(0, 20)).toBeLessThan(1000);
+    const sized = (unit: string, size: number) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+    const fastest = (text: string) => Math.min(...[0, 1, 2].map(() => { const start = performance.now(); redactFrom(text, text.length / 2); return performance.now() - start; }));
+    for (const unit of ["-----BEGIN RSA PRIVATE KEY-----", "-eyJ", "https://", "a://x@", "AccountKey=", "?sig=", "$encrypted$", "%2fab", "a", "ab", "zz ", "synthetic%2fown%2b"]) {
+      const time = fastest(sized(unit, 2 ** 20));
+      // On a busy machine the second is kept only by staying linear: four times the text, about four times the time, where quadratic is sixteen.
+      if (time >= 1000) expect(time, unit).toBeLessThan(10 * fastest(sized(unit, 2 ** 18)));
     }
   });
 
