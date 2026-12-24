@@ -7,15 +7,15 @@ Setup installs or repairs session-start integrations for Claude Code, Codex and 
 Ordinary CLI commands do not install hooks.
 Setup verifies installed entries before reporting success.
 Setup never reads, creates or changes `~/.codex/config.toml`.
-Codex 0.124.0 and later run hooks by default, so only someone who turned hooks off needs to act: set `hooks = true` under `[features]` in that file, or `codex_hooks = true` on Codex 0.124.0 to 0.128.0.
+Codex 0.124.0 and later run hooks by default, so only someone who turned hooks off needs to act: set `hooks = true` under `[features]` in that file on Codex 0.129.0 and later, or `codex_hooks = true` on Codex 0.124.0 to 0.128.0.
 Every update is prepared and checked before the first write, and each file is read again just before it is written.
-If any integration fails, setup exits 1 with `HOOK_INSTALL_FAILED` and reports `setup.hooks` as `partial failure` when another integration succeeded, or `failed` when none succeeded.
+If any integration fails, or the installer reports a failure while entries from an earlier run still verify, setup exits 1 with `HOOK_INSTALL_FAILED` and reports `setup.hooks` as `partial failure` when an integration failed and another succeeded, and as `failed` otherwise, also when only the installer reported a failure.
 The error lists each integration's status and affected paths with safe repair guidance, without settings content or parser details.
 Repair the reported configuration syntax or write permissions, or move an unmanaged OpenCode plugin aside, then rerun `awx-axi setup hooks`.
 Hooks inject the live home dashboard; `npx skills add knowttl/awx-axi --skill awx-axi` installs static guidance on demand.
 Add `-g` to the skill-install command for a global skill installation.
 The shipped skill uses `npx -y @knowttl/awx-axi` commands so a global binary is optional for skill users.
-Neither integration grants AWX permissions or bypasses local write gates.
+Neither integration grants AWX permissions or bypasses local write switches.
 
 ## Dashboard
 

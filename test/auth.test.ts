@@ -382,8 +382,13 @@ describe("credential profiles", () => {
     expect(validateRef({ file: "C:\\private\\pat" }, "win32")).toEqual({ file: "C:\\private\\pat" });
   });
 
-  it.each(["yes", "TRUEE", "", "2"])("rejects invalid boolean %s", (value) => {
+  it.each(["yes", "TRUEE", "2"])("rejects invalid boolean %s", (value) => {
     expect(() => booleanEnv({ AWX_AXI_READ_ONLY: value }, "AWX_AXI_READ_ONLY")).toThrow(expect.objectContaining({ code: "CONFIG_INVALID" }));
+  });
+
+  it("treats an empty boolean as unset", () => {
+    expect(booleanEnv({ AWX_AXI_READ_ONLY: "" }, "AWX_AXI_READ_ONLY")).toBe(false);
+    expect(booleanEnv({ AWX_AXI_VERIFY_SSL: "" }, "AWX_AXI_VERIFY_SSL", true)).toBe(true);
   });
 
   it("keeps insecure TLS scoped to the transport", () => {
@@ -557,7 +562,7 @@ describe("authentication through the CLI", () => {
       env, script: [{ status: 200, body: { passwords_needed_to_start: ["ssh_password"] } }],
     });
     expect(run.stdout).toContain("CONFIG_INVALID");
-    expect(run.transport.requests).toHaveLength(1);
+    expect(run.transport.requests).toHaveLength(0);
   });
 
   it.each([

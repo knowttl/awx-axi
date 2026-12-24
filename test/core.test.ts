@@ -12,7 +12,7 @@ import {
   parseFlags,
 } from "../src/core/flags.js";
 import { countLine, detailOutput, listOutput, rawRegion, truncate } from "../src/core/output.js";
-import { clearSecrets, redact, redactResult, redactValue, registerSecret } from "../src/core/redact.js";
+import { clearSecrets, configureVendorSecrets, redact, redactResult, redactValue, registerSecret } from "../src/core/redact.js";
 import {
   defineDomain,
   read,
@@ -74,6 +74,20 @@ describe("error translation (design.md §9.3)", () => {
   it("redacts secret fields when translating upstream validation errors", () => {
     expect(describeAwxBody({ password: ["upstream-secret"], name: ["required"] }))
       .toBe("password: ***; name: required");
+  });
+
+  it("keeps an access token field of an upstream error hidden with the switch on, as other output does", () => {
+    configureVendorSecrets(true, false);
+    try {
+      expect(describeAwxBody({ token: ["synthetic-error-token"], password: ["synthetic-error-pass"] })).toBe("token: ***; password: synthetic-error-pass");
+      expect(describeAwxBody({ note: ["bad synthetic-second-token"], token: ["synthetic-second-token"] })).toBe("note: bad ***; token: ***");
+      expect(describeAwxBody({ detail: "bad synthetic-third-token", token: ["synthetic-third-token"] })).toBe("bad ***");
+      expect(describeAwxBody({ detail: "object 12 forbidden", token_id: 12 })).toBe("object 12 forbidden");
+      expect(redact("echo synthetic-error-token")).toBe("echo ***");
+    } finally {
+      configureVendorSecrets(false, false);
+      clearSecrets();
+    }
   });
 
   it("recognizes only the three documented body shapes", () => {

@@ -447,10 +447,10 @@ describe("schedule list (design.md §7.10?)", () => {
     expect(run.transport.requests[0]).toMatchObject({ method: "PATCH", route: "schedules/30/" });
   });
 
-  it("refuses to write without AWX_AXI_ALLOW_CONFIG_WRITES even after prompt validation passes", async () => {
+  it("refuses to write when AWX_AXI_ALLOW_CONFIG_WRITES is false even after prompt validation passes", async () => {
     const run = await runCli(
       ["schedule", "create", "Nightly Deploy", "--template", "57", "--inventory", "9", "--confirm"],
-      { script: [templateDetail(57, { ask_inventory_on_launch: true })], env: {} },
+      { script: [templateDetail(57, { ask_inventory_on_launch: true })], env: { AWX_AXI_ALLOW_CONFIG_WRITES: "false" } },
     );
 
     expect(run.exitCode).toBe(1);
@@ -492,7 +492,7 @@ describe("schedule list (design.md §7.10?)", () => {
     expect(run.stdout).not.toContain("nested-secret");
   });
 
-  it("suppresses schedule edit controller error bodies after submitting extra-vars", async () => {
+  it("passes on a schedule edit refusal with the submitted extra-vars hidden", async () => {
     const run = await runCli(
       [
         "schedule",
@@ -514,11 +514,10 @@ describe("schedule list (design.md §7.10?)", () => {
     );
 
     expect(run.exitCode).toBe(1);
-    expect(run.stdout).toContain("schedule 30");
+    expect(run.stdout).toContain("the controller refused PATCH schedules/30/ with HTTP 403 and nothing was changed: controller-echo *** is not permitted");
     expect(run.stdout).toContain("code: FORBIDDEN");
     expect(run.stdout).toContain("awx-axi auth status");
     expect(run.stdout).not.toContain("nested-secret");
-    expect(run.stdout).not.toContain("controller-echo");
   });
 
   it("redacts the entire extra-vars value in create and edit dry-run previews", async () => {

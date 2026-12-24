@@ -41,6 +41,19 @@ describe("setup command (design.md §13)", () => {
     } finally { rmSync(home, { recursive: true, force: true }); }
   });
 
+  it("reports an installer failure even when entries from an earlier run still verify", async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), "awx-axi-setup-rerun-"));
+    const execPath = resolve(import.meta.dirname, "../dist/bin/awx-axi.js");
+    try {
+      await setupCommand(["hooks"], { homeDir, execPath });
+      await expect(setupCommand(["hooks"], { homeDir, execPath, install: (options) => { options?.onError?.("synthetic SDK failure"); } })).rejects.toMatchObject({
+        code: "HOOK_INSTALL_FAILED",
+        message: "session-start hook installation failed, and earlier entries remain installed",
+        suggestions: [expect.stringContaining("synthetic SDK failure"), expect.any(String)],
+      });
+    } finally { rmSync(homeDir, { recursive: true, force: true }); }
+  });
+
   it("renders help text for setup command", async () => {
     let text = "";
     await main({ argv: ["setup", "--help"], stdout: { write: (chunk) => { text += chunk; } }, env: {} });

@@ -20,8 +20,10 @@ import {
 import {
   REDACTION,
   isSensitiveKey,
+  readableValue,
   redact,
   redactValue,
+  vendorSecret,
 } from "../../core/redact.js";
 import { pollUntilTerminal, succeeded } from "../../core/poll.js";
 import {
@@ -570,8 +572,8 @@ function safePromptValue(
     const boundedKey = key.length <= PROMPT_MAX_KEY_LENGTH
       ? key
       : `${key.slice(0, PROMPT_MAX_KEY_LENGTH)}... (truncated, ${key.length} chars total, item ${index})`;
-    output[boundedKey] = isSensitiveKey(key)
-      ? REDACTION
+    output[boundedKey] = isSensitiveKey(key) && !readableValue(key, child)
+      ? vendorSecret(child, (shown) => safePromptValue(shown, state, depth + 1))
       : safePromptValue(child, state, depth + 1);
   }
   return output;

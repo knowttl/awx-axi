@@ -52,7 +52,8 @@ Most of this section is what v1 deliberately does not do.
 Two entries record the opposite - a capability that **is** in v1 and needs its limits stated plainly - because
 the boundary matters more than the heading's symmetry.
 
-- **A deliberately bounded configuration and mutation surface.**
+- **The configuration and mutation surface v1 ships.**
+  The controller's permissions decide what an account may change, and this list only says which operations have dedicated commands.
   v1 ships the AWX 24.6.1 operations validated for templates, workflows, projects, inventories, hosts, groups, inventory sources, schedules, organizations, execution environments, notification templates, credentials, users, teams, and roles.
   This includes supported copies, workflow topology, bulk host operations, and resource associations.
   The `api` domain exposes raw reads and writes beyond that list, subject to the passthrough policy in §6.1.
@@ -60,9 +61,11 @@ the boundary matters more than the heading's symmetry.
   Built-in system-job-template definitions are also read-only; only their genuine launch action is exposed.
 - **Dedicated domain mutations default to dry-run and require explicit confirmation.**
   See §6.2 for previews and §6.5 for read-only enforcement.
-- **Ordinary configuration, deletes, and security-sensitive writes have separate environment gates.**
-  Configuration-tagged requests require `AWX_AXI_ALLOW_CONFIG_WRITES=1`, delete-tagged requests require `AWX_AXI_ALLOW_DELETES=1`, and security-tagged requests require `AWX_AXI_ALLOW_SECURITY_WRITES=1`.
-  The security gate covers credentials, roles, tokens, identity membership, and other operations that carry or confer sensitive access; the delete gate covers resource deletion, including bulk host deletion.
+- **Ordinary configuration, deletes, and security-sensitive writes have separate optional restrictions.**
+  With no setting each kind is allowed. `AWX_AXI_ALLOW_CONFIG_WRITES=false` refuses configuration-tagged requests, `AWX_AXI_ALLOW_DELETES=false` refuses delete-tagged requests, and `AWX_AXI_ALLOW_SECURITY_WRITES=false` refuses security-tagged requests, for named commands and raw `api` writes alike.
+  The security switch covers credentials, roles, tokens, identity membership, and other operations that carry or confer sensitive access.
+  The delete switch covers resource deletion, including bulk host deletion.
+  In a run hosted by Artium (`AWX_AXI_HOSTED=1`) an absent switch keeps its earlier meaning and refuses its kind, because Artium decides access there.
 - **Ad hoc command execution is in v1, and it is the sharpest command in the tool.**
   `ad-hoc launch` runs arbitrary modules against arbitrary hosts with no template review - with `shell` or
   `command` it is arbitrary remote execution across every host in the chosen inventory.
@@ -162,7 +165,7 @@ awx-axi also takes on version coupling to the API surface rather than to a CLI.
 
 The credential migration supersedes the original awxkit-compatible configuration.
 See [README configuration](../README.md#configuration) for supported environment variables and the deprecated vendor aliases.
-`AWX_AXI_LIVE` and `AWX_AXI_RECORD` remain test controls, and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS` remains the §6.3 gate.
+`AWX_AXI_LIVE` and `AWX_AXI_RECORD` remain test controls, and `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS` remains the §6.3 optional restriction.
 The one exception is `AWX_AXI_API_BASE_PATH` for the §4.2 gateway case, which deliberately mirrors awxkit's own
 `AWXKIT_API_BASE_PATH` under our prefix rather than reading a variable named for another tool.
 
@@ -310,7 +313,7 @@ This section is the framing that keeps them defensible.
 
 ### 6.1 Write risk tiers
 
-**Tier 1 - operational writes. Gated by default.**
+**Tier 1 - operational writes. Previewed by default.**
 
 `job cancel`, `job relaunch`, `template launch`, `workflow launch`, `project sync`, `inventory sync`,
 `ad-hoc launch`, `approval approve`, `approval deny`, `system-job cancel`, `system-job-template launch`, and
@@ -332,35 +335,37 @@ operator-supplied arguments against an inventory, so unlike every other tier-1 c
 reviewed job template. Three things stand between a mistake and a fleet-wide command run, and they are all
 listed here because there is no fourth: it previews by default, it acts only when `--confirm` is passed without
 `--dry-run`, and `AWX_AXI_READ_ONLY=1` refuses it at the transport seam before anything is sent. **Unlike the
-tier-2 configuration writes, no dedicated environment variable gates it** - the write is tagged `operational`,
-so `AWX_AXI_ALLOW_CONFIG_WRITES` does not apply to it. That asymmetry is a deliberate decision of 2026-07-31,
+tier-2 configuration writes, no narrowing switch restricts it** - the write is tagged `operational`,
+so `AWX_AXI_ALLOW_CONFIG_WRITES=false` does not apply to it. That asymmetry is a deliberate decision of 2026-07-31,
 not an omission.
 
 awx-axi's contribution is to make the decision informed rather than blind: `approval show` prints what the step
 gates and which workflow it belongs to before anyone approves it.
 
-**Tier 2 - configuration writes. Gated in core transport.**
+**Tier 2 - configuration writes. Restricted on request in core transport.**
 
 The configuration-tagged surface includes create and edit for templates, workflows, projects, inventories, hosts, groups, inventory sources, schedules, organizations, execution environments, and non-secret notification-template changes.
 It also includes template and workflow copies, workflow nodes and edges, bulk host creation, schedule enable and disable, group topology, and supported label, instance-group, execution-environment, and notification-template associations.
-Configuration-tagged requests may use `POST`, `PUT`, or `PATCH`; the risk tag, not the HTTP method, makes `AWX_AXI_ALLOW_CONFIG_WRITES=1` mandatory.
+Configuration-tagged requests may use `POST`, `PUT`, or `PATCH`, and the risk tag, not the HTTP method, decides that `AWX_AXI_ALLOW_CONFIG_WRITES=false` refuses them.
 
 These commands carry the same safety contract as tier 1: each prints the §6.2 preview instead of mutating by default, each mutates only with `--confirm`, and `AWX_AXI_READ_ONLY=1` still refuses it at the transport seam (§6.5).
-The configuration gate keeps the whole tier off unless an operator deliberately enables it.
+With no setting the controller's permissions decide, and `AWX_AXI_ALLOW_CONFIG_WRITES=false` turns the whole tier off.
 
-**Tier 3 - destructive and security-sensitive writes. Gated in core transport.**
+**Tier 3 - destructive and security-sensitive writes. Restricted on request in core transport.**
 
 Delete-tagged operations include deletion of templates, workflows and workflow nodes, projects, inventories, hosts and bulk host sets, groups, inventory sources, schedules, organizations, execution environments, notification templates, credentials, users, and teams.
-They require `AWX_AXI_ALLOW_DELETES=1` even when AWX implements the delete operation as `POST`, as with bulk host deletion.
+`AWX_AXI_ALLOW_DELETES=false` refuses them even when AWX implements the delete operation as `POST`, as with bulk host deletion.
 
 Security-tagged operations include credential create, edit, and copy; secret-bearing notification-template changes; user and team management; token creation and revocation; role grants and revocations; user, admin, team, and credential associations; and copies that can preserve sensitive configuration.
-They require `AWX_AXI_ALLOW_SECURITY_WRITES=1` regardless of HTTP method.
-Both classes retain the mandatory default dry-run behavior and require `--confirm`; `AWX_AXI_READ_ONLY=1` overrides every gate.
+`AWX_AXI_ALLOW_SECURITY_WRITES=false` refuses them regardless of HTTP method.
+Both classes retain the mandatory default dry-run behavior and require `--confirm`, and `AWX_AXI_READ_ONLY=1` overrides every switch.
 
 **The raw `api` passthrough**
 
 The maintainer decision of 2026-11-30 reserves the `passthrough` risk tag for raw `api post|put|patch|delete` requests.
 `HttpTransport` applies the read-only check to this tag and skips journal handling.
+Outside a hosted run it also applies the switch for the raw write's kind, derived from its method, path and body, so raw and named writes obey the same setting.
+A hosted run keeps only the read-only check for raw writes, as before, because Artium grants them.
 See [raw API writes](safety.md#raw-api-writes) for the user-facing policy.
 
 ### 6.2 Dedicated mutations preview by default
@@ -382,17 +387,17 @@ help[1]: Re-run with --confirm to launch
 
 This exists because an agent that resolved the wrong template by name should discover that before starting a playbook.
 
-### 6.3 Credential passwords: refused by default, gated when needed
+### 6.3 Credential passwords: a private file, restricted on request
 
 Some templates need a credential password at launch: a vault password, an SSH key unlock, a become password.
 AWX reports these in `passwords_needed_to_start`.
 
-v1 **refuses to launch such a template by default**, with `LAUNCH_INPUT_REQUIRED` and an explanation.
+Without a private passwords file v1 **refuses to launch such a template**, with `LAUNCH_INPUT_REQUIRED` and an explanation.
 Supplying the value would mean carrying a secret, and §5.3 forbids the obvious channel.
 
-The opt-in gate, mirroring awx-mcp's approach:
+The private channel, mirroring awx-mcp's approach:
 
-- `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` must be set in the environment.
+- `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=false` refuses credential passwords. With no setting they are allowed, except in a hosted run, which keeps the earlier requirement of `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1`.
 - Values are read from a `0600` file named by `--credential-passwords-file <path>`, as a JSON object keyed by
   the password names AWX asked for.
 - The file path is a flag; the values never are.
@@ -405,6 +410,7 @@ AWX applies `UriCleaner.remove_sensitive` to project-update output **only on the
 the ordinary `txt`, `ansi`, or `json` stdout paths that awx-axi reads.
 awx-axi therefore applies its own redaction (`core/redact.ts`) to every log body it prints, replacing
 credentials embedded in SCM URLs and anything matching AWX's own `$encrypted$` marker.
+Those SCM, `AccountKey=` and `sig=` values, and values under secret-named fields, are secrets the controller returned: they stay hidden unless `showSecrets: true` or `AWX_AXI_SHOW_SECRETS=1` shows them, as [safety](safety.md#credentials-and-data-flow) describes.
 Redaction is applied on the way to stdout, and the redaction pass is unit-tested against a fixture containing a
 `https://user:token@github.com/...` remote.
 
@@ -417,7 +423,7 @@ Minting a token is a POST and is also forbidden under that boundary; §5.1 descr
 
 `AWX_AXI_READ_ONLY=1` makes `HttpTransport` refuse every non-GET request before issuing it, raising `READ_ONLY_VIOLATION`.
 The live harness sets this variable unconditionally.
-The transport enforces configuration, deletion and security gates for their dedicated risk tags.
+The transport enforces the optional configuration, deletion and security restrictions for their risk tags.
 The raw API domain checks the [passthrough request safeguards](safety.md#raw-api-writes) before handing a write to the transport.
 Tests verify write refusal and that the live suite issues no non-GET requests.
 Credentials and controller-specific values must never appear in fixtures, logs, reports, or committed files.
@@ -696,7 +702,7 @@ command details without first narrowing by unified job type.
 
 `ad-hoc launch` issues `POST ad_hoc_commands/` and is the one command in v1 that executes operator-supplied
 code on managed hosts. It previews by default; it acts only when `--confirm` is passed without `--dry-run`; and
-`AWX_AXI_READ_ONLY=1` refuses it before anything is sent. **No dedicated environment gate covers it**, unlike
+`AWX_AXI_READ_ONLY=1` refuses it before anything is sent. **No narrowing switch covers it**, unlike
 the §6.1 tier-2 configuration writes - see the tier-1 discussion in §6.1 for why that asymmetry is deliberate.
 
 ### 7.10 `job watch` - bounded polling
@@ -1007,7 +1013,7 @@ See [errors and exits](output.md#errors-and-exits) for stdout, stderr and struct
 | `VALIDATION_ERROR` | Unknown flag or subcommand, missing required argument, malformed `--lines` range, non-positive `--limit`, unknown `--type` or `--fields` name, `--extra-vars` that is neither valid JSON nor valid YAML, mutually exclusive flags | 2 |
 | `AMBIGUOUS_NAME` | A name matched more than one object; candidates are printed | 2 |
 | `LAUNCH_WOULD_IGNORE_INPUT` | Preflight found a submitted field the template does not prompt for (§7.5) | 2 |
-| `LAUNCH_INPUT_REQUIRED` | Preflight found unsatisfied `variables_needed_to_start`, or a credential password is needed and the §6.3 gate is closed | 2 |
+| `LAUNCH_INPUT_REQUIRED` | Preflight found unsatisfied `variables_needed_to_start`, or a credential password is needed without a private file or with the §6.3 restriction set | 2 |
 | `AUTH_REQUIRED` | No credential resolved, or the controller returned 401 | 1 |
 | `CONFIG_INVALID` | Invalid profile configuration, origin, SecretRef, boolean setting or stored binding; private-file lock timeout | 1 |
 | `CONFIG_INSECURE` | Unsafe file ownership, permissions or type, or failure to protect a private file | 1 |
@@ -1385,7 +1391,7 @@ Mutation safety is verified offline; no comparative performance or live mutation
     Silently picking one of two production templates is the exact failure AXI §6 exists to prevent.
 14. **`count_disabled` is never sent.**
     It would drop the total count that AXI §4's `count: N of M total` line depends on.
-15. **Dedicated deletes require confirmation and the delete gate.**
+15. **Dedicated deletes require confirmation, and `AWX_AXI_ALLOW_DELETES=false` refuses them.**
     The raw `api` passthrough follows the safeguards in §6.1.
 16. **Secrets cannot be flags, enforced by a registration-time guard.**
     A name-pattern check in `core/flags.ts` that fails its own unit test if someone adds `--token`. §5.3.

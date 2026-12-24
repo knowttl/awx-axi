@@ -34,6 +34,10 @@ Have your secret manager inject `PRODUCTION_PAT`, then run `awx-axi auth status 
 `awx-axi profile list` lists configured names and origins without resolving secrets.
 `awx-axi auth status` reports the selected profile, origin, credential source and identity using at most one controller read.
 
+`showSecrets: true` shows secrets the controller returns for this profile.
+Absent means hidden, and `AWX_AXI_SHOW_SECRETS` wins when set.
+See [safety](safety.md#credentials-and-data-flow) for what stays hidden either way.
+
 `token` accepts exactly one reference: `{"env":"NAME"}`, `{"file":"/absolute/private/token"}` or `{"stored":true}`.
 Omitting it selects the stored credential keyed by profile name.
 Inline tokens are rejected.
@@ -49,7 +53,8 @@ File profiles use their own SecretRefs; `AWX_AXI_TOKEN` does not override them.
 Stored credentials remain bound to their origin and cannot be reused against an overridden origin.
 
 Environment-profile settings apply to that profile, not implicitly to named profiles.
-Boolean environment settings accept `1`, `true`, `0` or `false`, case-insensitively, and reject other values.
+Boolean environment settings accept `1`, `true`, `0` or `false`, case-insensitively, treat an empty value as unset, and reject other values.
+An invalid read/write, hosted, secrets or ALLOW switch stops every command, `--help` included, whichever profile is selected.
 HTTPS and certificate verification are defaults.
 HTTP requires a selected profile's `allowHttp: true` or the environment profile's `AWX_AXI_ALLOW_HTTP=1`.
 `auth login --allow-http` opts in and persists that choice after successful login.

@@ -16,14 +16,14 @@ import {
 } from "./core/auth.js";
 import { discoverController } from "./core/controller-discovery.js";
 import { formatError, validationError } from "./core/errors.js";
-import { configPath, loadConfig, normalizeEnv, type Selection } from "./core/profiles.js";
-import { clearSecrets, redact, redactResult, redactValue } from "./core/redact.js";
+import { booleanEnv, configPath, loadConfig, normalizeEnv, showSecretsSetting, type Selection } from "./core/profiles.js";
+import { clearSecrets, configureVendorSecrets, redact, redactResult, redactValue } from "./core/redact.js";
 import {
   splitResult,
   type Domain,
   type DomainContext,
 } from "./core/registry.js";
-import { HttpTransport, type AwxTransport } from "./core/transport.js";
+import { HttpTransport, isHosted, type AwxTransport } from "./core/transport.js";
 import { ResponseDiagnostics } from "./response-diagnostics.js";
 import { organizationDomain } from "./domains/organization/index.js";
 import { approvalDomain } from "./domains/approval/index.js";
@@ -97,6 +97,7 @@ export interface MainOptions {
 
 export async function main(options: MainOptions = {}): Promise<void> {
   clearSecrets();
+  configureVendorSecrets(false, false);
   const diagnostics = new ResponseDiagnostics({ text: redact }, ["INVALID_RESPONSE"]);
   let argv = options.argv ?? process.argv.slice(2);
   const bareHome = argv.length === 0;
@@ -104,6 +105,8 @@ export async function main(options: MainOptions = {}): Promise<void> {
   const selection: Selection = {};
   let globalError: unknown;
   try {
+    // An empty switch is unset, and an invalid one stops every command, whichever profile is used.
+    for (const name of ["AWX_AXI_READ_ONLY", "AWX_AXI_HOSTED", "AWX_AXI_SHOW_SECRETS", "AWX_AXI_ALLOW_CONFIG_WRITES", "AWX_AXI_ALLOW_DELETES", "AWX_AXI_ALLOW_SECURITY_WRITES", "AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS"]) booleanEnv(env, name);
     const remaining: string[] = [];
     for (let index = 0; index < argv.length; index += 1) {
       const token = argv[index]!;
@@ -120,6 +123,8 @@ export async function main(options: MainOptions = {}): Promise<void> {
       }
     }
     argv = remaining;
+    // Hosted runs keep today's output: Artium decides access, so nothing is announced there.
+    configureVendorSecrets(showSecretsSetting(env, selection), !isHosted(env));
   } catch (error) { globalError = error; }
   if (globalError) {
     const error = formatError(globalError);

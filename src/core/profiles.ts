@@ -14,6 +14,7 @@ export interface Profile {
   verifySsl?: boolean;
   allowHttp?: boolean;
   token?: SecretRef;
+  showSecrets?: boolean;
 }
 export interface ProfileConfig {
   version: 1;
@@ -42,7 +43,7 @@ export function invalid(message: string): never {
 
 export function booleanEnv(env: Env, name: string, fallback = false): boolean {
   const value = env[name]?.toLowerCase();
-  if (value === undefined) return fallback;
+  if (value === undefined || value === "") return fallback;
   if (value === "1" || value === "true") return true;
   if (value === "0" || value === "false") return false;
   return invalid(`${name} must be 1, true, 0 or false`);
@@ -149,15 +150,17 @@ export function loadConfig(env: Env, selection: Selection = {}, files = new Priv
   for (const [name, value] of Object.entries(record(data.profiles, "profiles"))) {
     profileName(name);
     const input = record(value, "profile");
-    keys(input, ["origin", "verifySsl", "allowHttp", "token"], "profile");
+    keys(input, ["origin", "verifySsl", "allowHttp", "token", "showSecrets"], "profile");
     if (input.verifySsl !== undefined && typeof input.verifySsl !== "boolean") invalid("verifySsl must be a boolean");
     if (input.allowHttp !== undefined && typeof input.allowHttp !== "boolean") invalid("allowHttp must be a boolean");
+    if (input.showSecrets !== undefined && typeof input.showSecrets !== "boolean") invalid("showSecrets must be a boolean");
     profiles[name] = {
       // Enforce HTTP consent after selection, including login's explicit opt-in.
       origin: validateOrigin(input.origin, true),
       ...(input.allowHttp === undefined ? {} : { allowHttp: input.allowHttp as boolean }),
       ...(input.verifySsl === undefined ? {} : { verifySsl: input.verifySsl as boolean }),
       ...(input.token === undefined ? {} : { token: validateRef(input.token) }),
+      ...(input.showSecrets === undefined ? {} : { showSecrets: input.showSecrets as boolean }),
     };
   }
   if (data.defaultProfile !== undefined && (typeof data.defaultProfile !== "string" || !Object.hasOwn(profiles, data.defaultProfile))) {
@@ -200,6 +203,20 @@ export function selectProfile(envInput: Env, selection: Selection = {}, files = 
     ...(allowHttp ? { allowHttp: true } : {}),
     ...(selection.verifySsl === undefined ? {} : { verifySsl: selection.verifySsl }),
   } };
+}
+
+/**
+ * Whether secrets the controller returns are shown: AWX_AXI_SHOW_SECRETS when
+ * set, else the selected profile's showSecrets. Absent means hidden.
+ */
+export function showSecretsSetting(env: Env, selection: Selection = {}): boolean {
+  if (env.AWX_AXI_SHOW_SECRETS !== undefined && env.AWX_AXI_SHOW_SECRETS !== "") return booleanEnv(env, "AWX_AXI_SHOW_SECRETS");
+  try {
+    return selectProfile(env, selection).profile.showSecrets === true;
+  } catch {
+    // The command itself reports an unusable profile.
+    return false;
+  }
 }
 
 export function loadCredentials(env: Env, files = new PrivateFiles(), verifyAcl = false): Credentials {

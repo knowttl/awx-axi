@@ -1,5 +1,7 @@
 # Output and collection completeness
 
+When a secret the controller returned was hidden from the printed output, the output ends with one `secrets` line naming `showSecrets` and `AWX_AXI_SHOW_SECRETS`, as [safety](safety.md#credentials-and-data-flow) describes.
+
 ## Collections
 
 Native collection commands support `--limit` (1-1,000 rows) or `--all` with optional `--max-rows` (1-10,000; default 10,000), with at most 100 pages.

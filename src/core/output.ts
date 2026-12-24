@@ -8,7 +8,7 @@
  */
 import { encode } from "@toon-format/toon";
 
-import { rawOutput, redact, redactValue, trustFields } from "./redact.js";
+import { hidingSecrets, rawOutput, redact, redactValue, trustFields } from "./redact.js";
 import type { PagedResult } from "./transport.js";
 
 /** Row values after projection: whatever the encoder can put in a cell. */
@@ -93,7 +93,8 @@ export function detailOutput(
   options: DetailOutputOptions,
 ): Record<string, unknown> {
   const trusted = options.label === "dry_run" ? ["action"] : options.trustedFields ?? [];
-  const fields = redactValue(trustFields(options.fields, trusted));
+  const render = () => redactValue(trustFields(options.fields, trusted));
+  const fields = options.label === "dry_run" ? hidingSecrets(render) : render();
   return withHelp({ [options.label]: fields }, options.help);
 }
 

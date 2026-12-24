@@ -7,7 +7,7 @@
  */
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
-import { isSensitiveKey, redact, redactValue, REDACTION } from "./redact.js";
+import { announceHidden, isSensitiveKey, redact, redactValue, registerAccessTokens, secretFieldValue, SECRETS_NOTICE } from "./redact.js";
 import type { ResponseDiagnostics } from "../response-diagnostics.js";
 
 /**
@@ -59,8 +59,9 @@ export function formatError(error: unknown, diagnostics?: ResponseDiagnostics): 
     if (error.suggestions.length > 0) {
       output.help = error.suggestions;
     }
+    const redacted = redactValue(output) as Record<string, unknown>;
     return {
-      output: `${encode({ ...(redactValue(output) as Record<string, unknown>), code: error.code })}\n`,
+      output: `${encode({ ...redacted, code: error.code, ...(announceHidden(JSON.stringify(redacted)) ? { secrets: SECRETS_NOTICE } : {}) })}\n`,
       exitCode: USAGE_ERROR_CODES.includes(error.code) ? 2 : 1,
     };
   }
@@ -165,6 +166,7 @@ export function describeAwxBody(
   }
 
   const record = body as Record<string, unknown>;
+  registerAccessTokens(record);
   const detail = record.detail;
   if (typeof detail === "string") {
     return redact(detail);
@@ -184,7 +186,9 @@ export function describeAwxBody(
     if (messages.length === 0) {
       continue;
     }
-    const safe = isSensitiveKey(field) ? REDACTION : messages.map(redact).join("; ");
+    const safe = isSensitiveKey(field)
+      ? secretFieldValue(field, messages, (shown) => (shown as string[]).map(redact).join("; ")) as string
+      : messages.map(redact).join("; ");
     parts.push(
       field === "__all__"
         ? safe
