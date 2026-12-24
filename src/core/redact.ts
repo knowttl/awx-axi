@@ -472,10 +472,11 @@ const HIDDEN_ALIAS = REDACTION.slice(1);
 /** Where the token-named values stand, or undefined when an error, an alias or a key that is not plain leaves that open. */
 function accessTokenRanges(text: string): [number, number][] | undefined {
   const document = parseDocument(text, { uniqueKeys: false });
-  let open = document.errors.length > 0;
+  // AWX reads YAML 1.1, where these also end a line and a tagged key may decode to another name.
+  let open = document.errors.length > 0 || /\r(?!\n)|[\u0085\u2028\u2029]/.test(text);
   visit(document, {
     Node(_, node) { if (isAlias(node) ? node.source !== HIDDEN_ALIAS : node.anchor === HIDDEN_ALIAS) open = true; },
-    Pair(_, pair) { open ||= pair.key !== null && !isScalar(pair.key); },
+    Pair(_, pair) { open ||= pair.key !== null && !(isScalar(pair.key) && pair.key.tag === undefined); },
   });
   if (open) return undefined;
   const ranges: [number, number][] = [];

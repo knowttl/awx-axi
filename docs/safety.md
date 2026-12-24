@@ -90,7 +90,7 @@ The output then carries one `secrets` line naming the setting that shows them, a
 Set `showSecrets: true` on a profile, or `AWX_AXI_SHOW_SECRETS=1`, to show them, and the controller's permissions then decide.
 `AWX_AXI_SHOW_SECRETS`, when set, wins over the profile field, and an environment profile uses only the variable.
 The tool's own token and login password, AWX access tokens under token-named fields, also inside `extra_vars` and controller error messages, private key blocks and JWTs stay hidden with the switch on.
-Inside `extra_vars` each token-named value is cut out where it is written, also as a block scalar, a quoted value or a repeated key, and text that does not parse, or that uses aliases or keys that are not plain, is hidden whole when it names a token or authorization or holds a backslash, `!` or `%`.
+Inside `extra_vars` each token-named value is cut out where it is written, also as a block scalar, a quoted value or a repeated key, and text that does not parse, or that uses aliases, unusual line breaks or keys that are not plain, is hidden whole when it names a token or authorization or holds a backslash, `!` or `%`.
 Access tokens are stored like the tool's own token, so every form below is hidden too.
 Write previews keep hiding secrets with the switch on.
 A secret the caller sends, such as a password file or a secret-named field of a write body, is hidden as before, whatever the switch says and also in a hosted run: in success output, errors, logs and raw `api` answers, also in its URL-encoded and JSON-escaped forms.
