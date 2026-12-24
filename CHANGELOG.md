@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/knowttl/awx-axi/compare/awx-axi-v0.3.0...awx-axi-v0.3.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* hide in hosted runs at least what 0.2 hid ([#128](https://github.com/knowttl/awx-axi/issues/128)) ([237ff2a](https://github.com/knowttl/awx-axi/commit/237ff2a814d07867c51294413888e566b8d14243))
+
 ## [0.3.0](https://github.com/knowttl/awx-axi/compare/awx-axi-v0.2.0...awx-axi-v0.3.0) (2026-12-24)
 
 
