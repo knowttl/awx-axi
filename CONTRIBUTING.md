@@ -65,7 +65,7 @@ Keep the safety contract by preserving the request kinds in `src/core/registry.t
 
 ### Output redaction
 
-All CLI output passes through the redaction choke point in `src/core/redact.ts`, and every secret must be registered with `registerSecret`.
+All CLI output passes through the redaction choke point in `src/core/redact.ts`, the tool's own credentials must be registered with `registerSecret`, and a secret the caller sends with `registerCallerSecret`.
 Secrets the controller returns follow the `showSecrets` switch, so route a new one through `redactValue` or `vendorSecret` so the notice and the switch apply.
 Never add a print path that bypasses it.
 The guard `scripts/check-output.mjs`, run by `npm run build`, rejects console use, process stdout and stderr writes in literal, bracket, aliased, imported and destructured spellings, unknown computed process keys, and aliased TOON encoders.

@@ -50,7 +50,7 @@ A configuration, deletion or security switch set to `false` refuses the matching
 A write to a token route, `tokens`, `personal_tokens`, `authorized_tokens`, `o/token` or `o/revoke_token`, is a security write.
 A path through a security route such as credentials, users, teams, roles, tokens, applications or settings, or a body with a secret-named field, is a security write.
 The path is checked as written and as the controller reads it, with the query and fragment dropped, percent escapes decoded in any case, dot and empty segments resolved, and a `.json` suffix and trailing dots, commas and spaces removed, so such a form never lowers the kind of a write.
-A path with a malformed percent escape is a security write.
+A path with a malformed percent escape, a control character or `;` is a security write.
 A `POST` that launches, relaunches, updates, cancels, approves, denies or tests is operational, and every other raw write is a configuration write.
 A hosted run applies only `AWX_AXI_READ_ONLY` to raw writes, as before, because Artium grants them.
 These commands reject `--confirm` and `--dry-run` as unknown flags.
@@ -89,7 +89,8 @@ Secrets the controller returns are hidden as `***` by default: values under secr
 The output then carries one `secrets` line naming the setting that shows them, and only when such a value was really hidden from what is printed, not when only `$encrypted$`, the caller's secret or a part that was cut away was hidden.
 Set `showSecrets: true` on a profile, or `AWX_AXI_SHOW_SECRETS=1`, to show them, and the controller's permissions then decide.
 `AWX_AXI_SHOW_SECRETS`, when set, wins over the profile field, and an environment profile uses only the variable.
-The tool's own token and login password, AWX access tokens under token-named fields, also inside `extra_vars`, private key blocks and JWTs stay hidden with the switch on.
+The tool's own token and login password, AWX access tokens under token-named fields, also inside `extra_vars` and controller error messages, private key blocks and JWTs stay hidden with the switch on.
+Inside `extra_vars` each token-named value is cut out where it is written, also as a block scalar, a quoted value or a repeated key, and text that does not parse is hidden whole when it names a token or authorization.
 Access tokens are stored like the tool's own token, so every form below is hidden too.
 Write previews keep hiding secrets with the switch on.
 A secret the caller sends, such as a password file or a secret-named field of a write body, is hidden as before, whatever the switch says and also in a hosted run: in success output, errors, logs and raw `api` answers, also in its URL-encoded and JSON-escaped forms.
@@ -101,7 +102,8 @@ In text values, the tool's own credential, the caller's secrets and secrets the 
 The own credential is also masked in its RFC 3986 percent form, with `/` written as `\/` also together with JSON escapes, JSON-escaped with non-ASCII characters written as `\uXXXX`, and from eight bytes on in its base64 and base64url forms, with percent and `\u` escapes matched in any letter case.
 A short own credential is also found right after a `%` or a partial percent escape, and overlapping secrets are hidden together, so no part of either is left.
 A number is hidden only under a name that is itself a secret, and a boolean or null never is, so counts, limits and `has_` flags stay readable.
-Describing words right before the secret word, such as `next_token`, `prev_token`, `sync_token` or `has_password`, keep the field readable.
+A name that ends in one secret word, with a describing word directly before it and no secret word earlier, keeps the field readable, such as `has_password`, `max_tokens` or `next_token`.
+A cursor word such as `next`, `prev`, `page` or `sync` describes only `token`, so `prev_password`, `sync_secret` and compound names such as `next_token_secret` stay hidden.
 Shorter registered secrets are masked only at word boundaries to preserve ordinary prose, so they can remain visible inside longer words.
 CLI-owned protocol values and output markers are preserved.
 Controller requests send authentication plus requested query parameters or mutation payloads to the selected origin.

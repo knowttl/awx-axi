@@ -12,7 +12,7 @@ import {
   parseFlags,
 } from "../src/core/flags.js";
 import { countLine, detailOutput, listOutput, rawRegion, truncate } from "../src/core/output.js";
-import { clearSecrets, redact, redactResult, redactValue, registerSecret } from "../src/core/redact.js";
+import { clearSecrets, configureVendorSecrets, redact, redactResult, redactValue, registerSecret } from "../src/core/redact.js";
 import {
   defineDomain,
   read,
@@ -74,6 +74,17 @@ describe("error translation (design.md §9.3)", () => {
   it("redacts secret fields when translating upstream validation errors", () => {
     expect(describeAwxBody({ password: ["upstream-secret"], name: ["required"] }))
       .toBe("password: ***; name: required");
+  });
+
+  it("keeps an access token field of an upstream error hidden with the switch on, as other output does", () => {
+    configureVendorSecrets(true, false);
+    try {
+      expect(describeAwxBody({ token: ["synthetic-error-token"], password: ["synthetic-error-pass"] })).toBe("token: ***; password: synthetic-error-pass");
+      expect(redact("echo synthetic-error-token")).toBe("echo ***");
+    } finally {
+      configureVendorSecrets(false, false);
+      clearSecrets();
+    }
   });
 
   it("recognizes only the three documented body shapes", () => {

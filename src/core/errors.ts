@@ -7,7 +7,7 @@
  */
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
-import { announceHidden, isSensitiveKey, redact, redactValue, SECRETS_NOTICE, vendorSecret } from "./redact.js";
+import { announceHidden, isSensitiveKey, redact, redactValue, secretFieldValue, SECRETS_NOTICE } from "./redact.js";
 import type { ResponseDiagnostics } from "../response-diagnostics.js";
 
 /**
@@ -186,7 +186,7 @@ export function describeAwxBody(
       continue;
     }
     const safe = isSensitiveKey(field)
-      ? vendorSecret(messages, (shown) => (shown as string[]).map(redact).join("; ")) as string
+      ? secretFieldValue(field, messages, (shown) => (shown as string[]).map(redact).join("; ")) as string
       : messages.map(redact).join("; ");
     parts.push(
       field === "__all__"

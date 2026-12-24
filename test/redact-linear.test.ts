@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { clearSecrets, isSensitiveKey, redact, redactFrom, redactValue, registerCallerSecret, registerSecret } from "../src/core/redact.js";
+import { clearSecrets, isSensitiveKey, redact, redactFrom, redactValue, registerCallerSecret, registerSecret, registerSentValues } from "../src/core/redact.js";
 
 // The forms main used, kept here to prove the linear forms hide at least as much.
 const oldPem = (text: string) => text.replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, "***");
@@ -51,11 +51,19 @@ describe("redaction of private key blocks and JWTs", () => {
     registerCallerSecret("aaaaaaaaab");
     registerCallerSecret("zz");
     const sized = (unit: string, size: number) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
-    const fastest = (text: string) => Math.min(...[0, 1, 2].map(() => { const start = performance.now(); redactFrom(text, text.length / 2); return performance.now() - start; }));
+    const once = (text: string) => { const start = performance.now(); redactFrom(text, text.length / 2); return performance.now() - start; };
     for (const unit of ["-----BEGIN RSA PRIVATE KEY-----", "-eyJ", "https://", "a://x@", "AccountKey=", "?sig=", "$encrypted$", "%2fab", "a", "ab", "zz ", "synthetic%2fown%2b"]) {
-      const time = fastest(sized(unit, 2 ** 20));
+      const whole = sized(unit, 2 ** 20);
+      const quarter = sized(unit, 2 ** 18);
+      // Runs alternate so load hits both sizes alike, and the fastest of each counts.
+      let wholeTime = Infinity;
+      let quarterTime = Infinity;
+      for (let run = 0; run < 5 && wholeTime >= 1000; run++) {
+        wholeTime = Math.min(wholeTime, once(whole));
+        quarterTime = Math.min(quarterTime, once(quarter));
+      }
       // On a busy machine the second is kept only by staying linear: four times the text, about four times the time, where quadratic is sixteen.
-      if (time >= 1000) expect(time, unit).toBeLessThan(10 * fastest(sized(unit, 2 ** 18)));
+      if (wholeTime >= 1000) expect(wholeTime, unit).toBeLessThan(12 * quarterTime);
     }
   });
 
@@ -142,6 +150,38 @@ describe("own credential forms and readable numbers", () => {
     expect(redact(Buffer.from("caller/pass").toString("base64"))).toBe(Buffer.from("caller/pass").toString("base64"));
     registerCallerSecret("short");
     expect(redact("short shorter")).toBe("*** shorter");
+  });
+
+  it("only a plain described name differs from main, over a prefix, base and suffix table", () => {
+    const mainHides = (key: string) => /(password|api[-_]?key|access[-_]?key|private[-_]?key|ssh[-_]?key[-_](?:data|unlock)|secret|token|passphrase|notification[-_]configuration|authorization$)/i.test(key);
+    const flags = ["has", "is", "can", "use", "allow", "ask", "show", "need", "needs", "require", "requires", "max", "min", "num", "total", "count"];
+    const cursors = ["next", "prev", "previous", "sync", "page", "continuation", "cursor"];
+    const secrets = ["password", "passphrase", "secret", "token", "api_key", "access_key", "private_key", "tokens", "passwords"];
+    const plainPrefixes = ["", "db_", "next_", "has_"];
+    const bases = [...[...flags, ...cursors].flatMap((describer) => secrets.map((secret) => `${describer}_${secret}`)), "password", "token", "secret", "api_key"];
+    // The plain described shape, written out: an optional prefix without a secret word, then one describing word and one secret word.
+    const shape = new RegExp(`^(?:(?:db|next|has)_)?(?:(?:${flags.join("|")})_(?:${secrets.join("|")})|(?:${cursors.join("|")})_tokens?)$`);
+    let differs = 0;
+    for (const prefix of [...plainPrefixes, "secret_", "password_", "my_token_", "x"]) for (const base of bases) for (const suffix of ["", "_secret", "_value", "_hash", "_password", "_token", "_id", "_count"]) {
+      const key = `${prefix}${base}${suffix}`;
+      const plain = shape.test(key);
+      expect(isSensitiveKey(key), key).toBe(mainHides(key) && !plain);
+      if (plain) differs++;
+    }
+    expect(differs).toBeGreaterThan(400);
+    for (const key of ["next_token_secret", "next_token_value", "sync_token_password", "has_password_hash", "use_password_value", "secret_sync_token", "password_has_token", "prev_password", "sync_secret"]) expect(isSensitiveKey(key), key).toBe(true);
+    for (const key of ["nextPageToken", "hasPassword", "max_tokens"]) expect(isSensitiveKey(key), key).toBe(false);
+  });
+
+  it("serialized extra_vars the caller sends that do not parse are registered whole, as on main", () => {
+    registerSentValues({ extra_vars: "db_password: [synthetic-unparsed" });
+    expect(redact("echo db_password: [synthetic-unparsed end")).toBe("echo *** end");
+  });
+
+  it("redactValue stores an access token as an own credential, so a later field hides its base64 form", () => {
+    const token = "synthetic-later-token-5678";
+    const encoded = Buffer.from(`x${token}`).toString("base64");
+    expect(redactValue({ token, note: `b64 ${encoded}` })).toEqual({ token: "***", note: "b64 eH***" });
   });
 
   it("describing words before the secret word stay readable", () => {

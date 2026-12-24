@@ -115,12 +115,15 @@ const TOKEN_ROUTE = /(?:^|\/)(?:tokens|personal_tokens|authorized_tokens|o\/toke
  * joined by single slashes. The read form drops the query and fragment,
  * decodes percent escapes in any case, resolves dot segments and drops empty
  * ones, a `.json` suffix and trailing dots, commas and spaces. Undefined when
- * an escape is malformed, since the controller's reading is then unknown.
+ * an escape is malformed or the path holds a control character or `;`, since
+ * the controller's reading is then unknown.
  */
 export function routeForms(route: string): readonly [string, string] | undefined {
   const written = route.toLowerCase().split("/").filter(Boolean).join("/");
   let decoded: string;
   try { decoded = decodeURIComponent(route.split(/[?#]/, 1)[0]!); } catch { return undefined; }
+  // A control character or `;` leaves the controller's reading unknown too.
+  if (/[;\p{Cc}]/u.test(decoded)) return undefined;
   const segments: string[] = [];
   for (const raw of decoded.toLowerCase().split(/[/\\]/)) {
     const segment = raw.trim().replace(/(?:\.json|[.,\s])+$/, "");
@@ -231,6 +234,8 @@ export function controllerAnswer(body: unknown): boolean {
 export function refusedWrite(method: string, route: string, response: { readonly status: number; readonly body: unknown }, sent?: unknown): AxiError {
   let reason = describeAwxBody(response.body, response.status);
   // The controller may echo the request, so values the caller sent are hidden as whole words of the reason.
+  // An empty reason adds nothing, so the message never ends in ": ".
+  if (reason === "") reason = undefined;
   if (reason !== undefined) reason = hideCallerWords(reason, sentValues(sent));
   // Cut only after redaction, so a secret is never shortened past recognition, and never through a marker.
   if (reason !== undefined && reason.length > 300) {
@@ -503,11 +508,12 @@ export class HttpTransport implements AwxTransport {
         journal.files.write(journal.path, journal.files.read(journal.path, true) ?? "");
       });
 
+      const payload = body === undefined ? {} : { body: JSON.stringify(body) };
       handed = true;
       response = await this.#fetch(url.toString(), {
         method,
         headers,
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...payload,
         ...(signal === undefined ? {} : { signal }),
       });
     } catch (cause) {

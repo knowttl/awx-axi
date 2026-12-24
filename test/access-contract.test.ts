@@ -307,4 +307,28 @@ describe("lessons from other reviews", () => {
     expect(launch.stdout).toContain("Set AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1 and provide");
     expect(launch.stdout).not.toContain("Unset");
   });
+
+  it("a compound secret name in a launch body is a security write, so the switch refuses it", async () => {
+    const run = await runCli(["api", "post", "job_templates/7/launch/", "--body-file", bodyFile({ next_token_secret: "synthetic" })], { env: { ...envProfile(), AWX_AXI_ALLOW_SECURITY_WRITES: "false" } });
+    expect(run.stdout).toContain("SECURITY_WRITES_DISABLED");
+    expect(run.transport.requests).toEqual([]);
+  });
+
+  it("a refusal with an empty detail does not end in a colon", async () => {
+    const run = await runCli(["api", "post", "jobs/1/cancel/"], { env: envProfile(), script: [{ status: 403, body: { detail: "" } }] });
+    expect(run.stdout).toContain("error: the controller refused POST jobs/1/cancel/ with HTTP 403 and nothing was changed\n");
+  });
+
+  it.each(["tokens%00/", "jobs/1/cancel;x/", "users%3b/"])("raw POST %s is a security write", (route) => {
+    expect(rawWriteTier("POST", route)).toBe("security");
+  });
+
+  it("a body that cannot be serialized was not sent", async () => {
+    const log = join(scratch(), "writes.log");
+    let calls = 0;
+    const http = new HttpTransport({ baseUrl: "https://awx.example.test", apiBasePath: "/api/v2/", readOnly: false, env: { AWX_AXI_WRITE_LOG: log },
+      fetch: () => { calls += 1; return Promise.resolve(new Response("{}")); } });
+    await expect(http.post("jobs/1/cancel/", { size: 1n })).rejects.toMatchObject({ code: "NOT_SENT" });
+    expect(calls).toBe(0);
+  });
 });

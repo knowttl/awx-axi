@@ -146,9 +146,10 @@ function writePlan(method: HttpMutationMethod) {
     const path = parsePath(input.args[0] as string, method.toLowerCase());
     const body = readBody(input.flags);
     // The path as written and as the controller reads it, so a suffix or escape never hides a launch.
-    const forms = routeForms(path) ?? [path.toLowerCase()];
+    const forms = routeForms(path) ?? [];
     const bulkLaunch = forms.some((form) => BULK_LAUNCH_PATH.test(form));
-    const startsRun = bulkLaunch || forms.some((form) => /(?:^|\/)launch$/.test(form) ||
+    // A path the controller may read in an unknown way counts as one that starts a run.
+    const startsRun = bulkLaunch || forms.length === 0 || forms.some((form) => /(?:^|\/)launch$/.test(form) ||
       (method === "POST" && (PASSWORD_RELAUNCH_PATH.test(form) || AD_HOC_COLLECTION_PATH.test(form))));
     const launchBodies = body === undefined ? [] : bulkLaunch && Array.isArray(body.jobs) ? [body, ...body.jobs] : [body];
     if (startsRun && launchBodies.some((launch) => launch !== null && typeof launch === "object" &&

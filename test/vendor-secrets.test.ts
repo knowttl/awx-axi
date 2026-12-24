@@ -198,4 +198,33 @@ describe("secrets the controller returns", () => {
     expect(kept.stdout).toContain("https://***@git.example.test/repo");
     expect(notices(kept.stdout)).toBe(1);
   });
+
+  it.each([
+    ["a repeated key", "release: 1\nrelease: 2\ntoken: synthetic-dup-token\nnote: synthetic-shown"],
+    ["a block scalar", "token: |\n  synthetic-block-token\n  synthetic-block-line\nnote: synthetic-shown"],
+    ["a single-quoted value with an escaped quote", "access_token: 'synthetic-quoted''token'\nnote: synthetic-shown"],
+    ["a double-quoted value with a YAML escape", "authorization: \"synthetic\\x2djson-token\"\nnote: synthetic-shown"],
+  ])("with the switch on, extra_vars hides an access token in %s and shows the rest", async (_kind, extraVars) => {
+    const run = await get({ extra_vars: extraVars }, shown());
+    expect(run.stdout).toContain("synthetic-shown");
+    for (const part of ["synthetic-dup-token", "synthetic-block-token", "synthetic-block-line", "synthetic-quoted", "json-token"]) expect(run.stdout).not.toContain(part);
+    expect(notices(run.stdout)).toBe(0);
+  });
+
+  it("with the switch on, extra_vars that do not parse are hidden whole when they name a token", async () => {
+    expect((await get({ extra_vars: "token: [synthetic-broken-token" }, shown())).stdout).toContain("extra_vars: ***");
+    expect((await get({ extra_vars: "release: [synthetic-broken-shown" }, shown())).stdout).toContain("synthetic-broken-shown");
+  });
+
+  it("a secret hidden only in a part that a budget cut away is not announced", async () => {
+    const inspect = (variables: Record<string, string>) => runCli(["host", "inspect", "501"], { env: env(), script: ["host-detail", "host-groups", { status: 200, body: variables }, { status: 200, body: { facts: "x" } }] });
+    const cut = await inspect({ notes: "x".repeat(30_000), password: "synthetic-cut-secret" });
+    expect(cut.stdout).toContain("OUTPUT_BUDGET");
+    expect(cut.stdout).not.toContain("***");
+    expect(notices(cut.stdout)).toBe(0);
+    const kept = await inspect({ password: "synthetic-kept-secret", notes: "x".repeat(30_000) });
+    expect(kept.stdout).toContain("password: ***");
+    expect(notices(kept.stdout)).toBe(1);
+  });
+
 });

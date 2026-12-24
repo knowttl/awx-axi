@@ -6,7 +6,7 @@
  * paths awx-axi reads. So awx-axi redacts on the way to stdout itself rather
  * than trusting the controller to have done it.
  */
-import { parse as parseYaml } from "yaml";
+import { isAlias, isNode, isScalar, parse as parseYaml, parseDocument, visit } from "yaml";
 
 /**
  * Credentials embedded in an SCM URL: `https://user:token@github.com/org/repo`.
@@ -405,11 +405,30 @@ export function redactFrom(text: string, from: number): string {
  */
 const SENSITIVE_KEY = /(password|api[-_]?key|access[-_]?key|private[-_]?key|ssh[-_]?key[-_](?:data|unlock)|secret|token|passphrase|notification[-_]configuration|authorization$)/i;
 
-/** A describing word right before the secret word, as in next_token or has_password, names a cursor, count or flag. */
-const DESCRIBED_KEY = /(?:^|[^a-z])(?:next|prev|previous|sync|page|continuation|cursor|has|is|can|use|allow|ask|show|needs?|requires?|max|min|num|total|count)[-_]?(?:password|passphrase|secret|token|api[-_]?key|access[-_]?key|private[-_]?key)s?(?:$|[^a-z])/i;
+const SECRET_WORDS = [["password"], ["passphrase"], ["secret"], ["token"], ["api", "key"], ["apikey"], ["access", "key"], ["accesskey"], ["private", "key"], ["privatekey"]];
+const FLAG_WORDS = new Set(["has", "is", "can", "use", "allow", "ask", "show", "need", "needs", "require", "requires", "max", "min", "num", "total", "count"]);
+const CURSOR_WORDS = new Set(["next", "prev", "previous", "sync", "page", "continuation", "cursor"]);
+
+/**
+ * A name that ends in one secret word with a describing word directly before
+ * it and no secret word earlier names a flag, count or cursor, as in
+ * has_password, max_tokens or nextPageToken. A cursor word describes only
+ * `token`, so prev_password and sync_secret stay secret.
+ */
+function describedKey(key: string): boolean {
+  const words = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  for (const secret of SECRET_WORDS) {
+    const tail = words.slice(-secret.length);
+    if (tail.length !== secret.length || !secret.every((word, index) => tail[index] === word || index === secret.length - 1 && tail[index] === `${word}s`)) continue;
+    const describer = words.at(-secret.length - 1) ?? "";
+    if (!FLAG_WORDS.has(describer) && !(CURSOR_WORDS.has(describer) && secret[0] === "token")) return false;
+    return !SENSITIVE_KEY.test(words.slice(0, -secret.length - 1).join("_"));
+  }
+  return false;
+}
 
 export function isSensitiveKey(key: string): boolean {
-  return SENSITIVE_KEY.test(key) && !DESCRIBED_KEY.test(key);
+  return SENSITIVE_KEY.test(key) && !describedKey(key);
 }
 
 function hasSensitiveKey(value: unknown, seen = new WeakSet<object>()): boolean {
@@ -419,19 +438,45 @@ function hasSensitiveKey(value: unknown, seen = new WeakSet<object>()): boolean 
   return Object.entries(value).some(([key, entry]) => isSensitiveKey(key) || hasSensitiveKey(entry, seen));
 }
 
+/**
+ * Serialized `extra_vars` with the switch on: only access tokens are hidden.
+ * Each token-named value is cut out of the text at its node's position, so a
+ * block scalar, an escaped quote or a repeated key hides as well, and it is
+ * stored as an own credential, so its other forms go too. Text that does not
+ * parse is hidden whole when it names a token or authorization.
+ */
+function hideAccessTokenText(text: string): string {
+  const document = parseDocument(text, { uniqueKeys: false });
+  if (document.errors.length > 0) {
+    if (!/token|authorization/i.test(text)) return redact(text);
+    registerSecret(text);
+    return REDACTION;
+  }
+  const ranges: [number, number][] = [];
+  visit(document, {
+    Pair(_, pair) {
+      if (!isScalar(pair.key) || !isNode(pair.value) || pair.value.range == null) return;
+      const field = String(pair.key.value);
+      if (!ACCESS_TOKEN_KEY.test(field) || !isSensitiveKey(field) || isScalar(pair.value) && readableValue(field, pair.value.value)) return;
+      const [start, end] = pair.value.range;
+      ranges.push([start, start + text.slice(start, end).trimEnd().length]);
+      eachLeaf(isAlias(pair.value) ? pair.value.resolve(document)?.toJSON() : pair.value.toJSON(), registerSecret);
+      return visit.SKIP;
+    },
+  });
+  let result = text;
+  for (const [start, end] of ranges.sort(([a], [b]) => b - a)) result = `${result.slice(0, start)}${REDACTION}${result.slice(end)}`;
+  return redact(result);
+}
+
 function redactExtraVars(text: string): string {
+  if (showing()) return hideAccessTokenText(text);
   let parsed: unknown;
   try {
     parsed = parseYaml(text, { logLevel: "error" });
   } catch {
-    if (showing()) return redact(text);
     hideVendorValue(text);
     return REDACTION;
-  }
-  // With the switch on only access tokens are hidden: they are stored as own credentials, so their text in every form goes.
-  if (showing()) {
-    redactValue(parsed);
-    return redact(text);
   }
   if (!hasSensitiveKey(parsed)) return redact(text);
   // The leaves decide the notice, so text holding only $encrypted$ or the caller's secret is not announced.
@@ -479,6 +524,13 @@ export function redactValue(value: unknown, key = "", ancestors = new WeakSet<ob
   } finally {
     ancestors.delete(value);
   }
+}
+
+/** A secret-named value of a controller message: an access token is always hidden, any other follows the switch. */
+export function secretFieldValue(field: string, value: unknown, render: (value: unknown) => unknown): unknown {
+  if (!ACCESS_TOKEN_KEY.test(field)) return vendorSecret(value, render);
+  eachLeaf(value, registerSecret);
+  return REDACTION;
 }
 
 /** One secret-bearing value the controller returned, hidden unless the switch shows it. */
@@ -533,7 +585,7 @@ export function registerSentValues(value: unknown): void {
     for (const [key, raw] of Object.entries(entry)) {
       if (isSensitiveKey(key) || (credential && key === "inputs")) leaves(raw);
       else if (key === "extra_vars" && typeof raw === "string") {
-        try { pending.push(parseYaml(raw, { logLevel: "error" })); } catch { /* unparseable text has no named secrets */ }
+        try { pending.push(parseYaml(raw, { logLevel: "error" })); } catch { registerCallerSecret(raw); }
       } else pending.push(raw);
     }
   }
