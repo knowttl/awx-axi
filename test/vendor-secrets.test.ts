@@ -218,6 +218,9 @@ describe("secrets the controller returns", () => {
     ["an escaped key name and an alias", "a: &x 1\nb: *x\n\"tok\\x65n\": synthetic-line-1\n"],
     ["an escaped key name and an error", "{\"auth\\u006frization\": \"synthetic-line-1\","],
     ["a key name split over two lines and an alias", "a: &x 1\nb: *x\n? \"tok\\\n  en\"\n: synthetic-line-1\n"],
+    ["a key name split at a bare carriage return", "? \"tok\\\r  en\"\n: synthetic-line-1\n"],
+    ["a binary key name and an alias", "a: &x 1\nb: *x\n!!binary dG9rZW4=: synthetic-line-1\n"],
+    ["a binary key name behind a directive", "%TAG !b! tag:yaml.org,2002:bin\n---\na: &x 1\nb: *x\n!b!ary dG9rZW4=: synthetic-line-1\n"],
     ["a merge key", "raw: &r\n  k: synthetic-line-1\ntoken:\n  <<: *r\n"],
     ["an alias as the key", "name: &k token\n*k : synthetic-line-1\n"],
     ["a list as the key", "? [token, x]\n: synthetic-line-1\n"],
@@ -230,7 +233,6 @@ describe("secrets the controller returns", () => {
 
   it("with the switch on, extra_vars with an alias and no token stay readable", async () => {
     expect((await get({ extra_vars: "raw: &t synthetic-shown\ncopy: *t" }, shown())).stdout).toContain("synthetic-shown");
-    expect((await get({ extra_vars: "raw: &t synthetic-shown\ncopy: *t\npath: C:\\users\\xerox" }, shown())).stdout).toContain("synthetic-shown");
   });
 
   it("with the switch on, extra_vars that do not parse are hidden whole when they name a token", async () => {

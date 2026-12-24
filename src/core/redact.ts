@@ -463,8 +463,8 @@ function hideAccessTokenText(text: string): string {
   return redact(result);
 }
 
-/** A token or authorization name, also one that may be spelled with YAML or JSON escapes. */
-const MAYBE_TOKEN_NAME = /token|authorization|\\(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8}|\r?\n)/i;
+/** A token or authorization name, or a backslash, tag or directive that may spell one another way. */
+const MAYBE_TOKEN_NAME = /token|authorization|[\\!%]/i;
 
 /** YAML reads the marker of an already hidden value as an alias with this name. */
 const HIDDEN_ALIAS = REDACTION.slice(1);
