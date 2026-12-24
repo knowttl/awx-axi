@@ -11,7 +11,7 @@ import { ResponseDiagnostics } from "../response-diagnostics.js";
 import { walkPages, type PageBudget } from "./paginate.js";
 import { booleanEnv, writeLogPath } from "./profiles.js";
 import { PrivateFiles } from "./private-file.js";
-import { hideCallerWords, isSensitiveKey, redact, REDACTION } from "./redact.js";
+import { hideCallerWords, isSensitiveKey, redact, REDACTION, registerSensitiveValues } from "./redact.js";
 import { createTlsFetch } from "./tls-fetch.js";
 
 /** Query parameters for a read. Values are serialized by the implementation. */
@@ -232,6 +232,8 @@ export function controllerAnswer(body: unknown): boolean {
  * changing request: the controller refused it, so nothing was changed.
  */
 export function refusedWrite(method: string, route: string, response: { readonly status: number; readonly body: unknown }, sent?: unknown): AxiError {
+  // This error is thrown before the plan runner registers the answer, so the reason must not echo a secret from another field.
+  registerSensitiveValues(response.body);
   let reason = describeAwxBody(response.body, response.status);
   // The controller may echo the request, so values the caller sent are hidden as whole words of the reason.
   // An empty reason adds nothing, so the message never ends in ": ".

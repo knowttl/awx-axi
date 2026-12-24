@@ -45,13 +45,45 @@ let vendorHidden = false;
 export const SECRETS_NOTICE =
   "Secrets the controller returned are hidden as ***. Set showSecrets: true on the profile or AWX_AXI_SHOW_SECRETS=1 to show them";
 
+/** What counts as a secret. Every question about a name or a value type goes through the rule of this run. */
+interface SecretRule {
+  /** Whether a name marks its value as a secret. */
+  readonly secretName: (key: string) => boolean;
+  /** Whether a value prints although its name marks a secret. */
+  readonly readable: (field: string, value: unknown) => boolean;
+  /** Whether numbers and booleans inside a hidden or sent secret are hidden elsewhere too. */
+  readonly remembersFlags: boolean;
+  /** Whether sent `extra_vars` text holding a secret is hidden as a whole where it is echoed. */
+  readonly remembersSentText: boolean;
+}
+
+/** Version 0.2: every matching name hides its value, whatever its type. */
+const HOSTED_RULE: SecretRule = {
+  secretName: (key) => SENSITIVE_KEY.test(key),
+  readable: () => false,
+  remembersFlags: true,
+  remembersSentText: true,
+};
+
+/** Described names, booleans, nulls and counts stay readable. */
+const DEFAULT_RULE: SecretRule = {
+  secretName: (key) => SENSITIVE_KEY.test(key) && !describedKey(key),
+  readable: (field, value) => value === null || typeof value === "boolean" || typeof value === "number" && COUNT_NAME.test(snakeCase(field)),
+  remembersFlags: false,
+  remembersSentText: false,
+};
+
+let rule = DEFAULT_RULE;
+
 /**
- * Whether secrets the controller returns are shown, and whether a hidden one is
- * announced. Hosted runs keep today's output, so they never announce.
+ * Whether secrets the controller returns are shown, whether a hidden one is
+ * announced, and which rule decides what a secret is. A hosted run that does
+ * not show secrets hides at least what version 0.2 hid.
  */
-export function configureVendorSecrets(show: boolean, notice: boolean): void {
+export function configureVendorSecrets(show: boolean, notice: boolean, hosted = false): void {
   showVendorSecrets = show;
   noticeEnabled = notice;
+  rule = hosted && !show ? HOSTED_RULE : DEFAULT_RULE;
 }
 
 /** Hide vendor secrets regardless of the switch, as every write preview does. */
@@ -159,14 +191,18 @@ export function hideCallerWords(text: string, extra: readonly string[] = []): st
     .reduce((result, value) => result.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "gu"), REDACTION), text);
 }
 
-/** The string leaves of a hidden value, and the value itself when it is a number hidden under a secret name. */
+function rememberedFlag(value: unknown): value is number | boolean {
+  return rule.remembersFlags && (typeof value === "number" || typeof value === "boolean");
+}
+
+/** The leaves of a hidden value the rule remembers, and the value itself when it is a number hidden under a secret name. */
 function eachLeaf(value: unknown, visit: (leaf: string) => void): void {
   if (typeof value === "number") return visit(String(value));
   const pending = [value];
   const seen = new WeakSet<object>();
   while (pending.length > 0) {
     const entry = pending.pop();
-    if (typeof entry === "string") visit(entry);
+    if (typeof entry === "string" || rememberedFlag(entry)) visit(String(entry));
     else if (entry !== null && typeof entry === "object" && !seen.has(entry)) {
       seen.add(entry);
       pending.push(...Object.values(entry));
@@ -174,9 +210,9 @@ function eachLeaf(value: unknown, visit: (leaf: string) => void): void {
   }
 }
 
-/** A boolean, null or number is never registered, so counts and flags stay readable. */
+/** Outside the hosted rule a boolean, null or number is never registered, so counts and flags stay readable. */
 export function registerSecretValues(value: unknown, seen = new WeakSet<object>()): void {
-  if (typeof value === "string") registerCallerSecret(value);
+  if (typeof value === "string" || rememberedFlag(value)) registerCallerSecret(String(value));
   else if (value !== null && typeof value === "object" && !seen.has(value)) {
     seen.add(value);
     for (const entry of Object.values(value)) registerSecretValues(entry, seen);
@@ -284,7 +320,9 @@ function hideStored(text: string, edits: Edit[]): string {
     if (form.anyCase.size === 0) exactMatches(text, form.text, visit);
     else for (let at = text.indexOf(form.anchor, form.offset); at !== -1; at = text.indexOf(form.anchor, at + 1)) if (formAt(text, at - form.offset, form)) visit(at - form.offset);
   }
-  if (spans.length === 0) return text;
+  if (hidden === undefined) return text;
+  // A stored `$encrypted$` takes what trails it along, since the marker is gone when its own pass runs.
+  for (const { index, 0: match } of text.matchAll(ENCRYPTED)) if (hidden[index] === 1) spans.push([index, index + match.length]);
   spans.sort(([a], [b]) => a - b);
   let result = "";
   let from = 0;
@@ -409,6 +447,13 @@ const SECRET_WORDS = [["password"], ["passphrase"], ["secret"], ["token"], ["api
 const FLAG_WORDS = new Set(["has", "is", "can", "use", "allow", "ask", "show", "need", "needs", "require", "requires", "max", "min", "num", "total", "count"]);
 const CURSOR_WORDS = new Set(["next", "prev", "previous", "sync", "page", "continuation", "cursor"]);
 
+function snakeCase(key: string): string {
+  return key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9]+/g, "_");
+}
+
+/** A name that ends in a word for a count, limit, duration or object id. A number under any other secret name is hidden. */
+const COUNT_NAME = /(?:^|_)(?:count|total|length|size|limit|retries|attempts|min|max|min_(?:digits|upper|special)|age|ttl|timeout|expiry|expiration|expires(?:_in|_at)?|seconds|minutes|hours|days|id)$/;
+
 /**
  * A name that ends in one secret word with a describing word directly before
  * it and no secret word earlier names a flag, count or cursor, as in
@@ -417,7 +462,7 @@ const CURSOR_WORDS = new Set(["next", "prev", "previous", "sync", "page", "conti
  */
 function describedKey(key: string): boolean {
   if (!/[a-z0-9]$/i.test(key)) return false;
-  const words = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const words = snakeCase(key).split("_").filter(Boolean);
   for (const secret of SECRET_WORDS) {
     const tail = words.slice(-secret.length);
     if (tail.length !== secret.length || !secret.every((word, index) => tail[index] === word || index === secret.length - 1 && tail[index] === `${word}s`)) continue;
@@ -429,7 +474,7 @@ function describedKey(key: string): boolean {
 }
 
 export function isSensitiveKey(key: string): boolean {
-  return SENSITIVE_KEY.test(key) && !describedKey(key);
+  return rule.secretName(key);
 }
 
 function hasSensitiveKey(value: unknown, seen = new WeakSet<object>()): boolean {
@@ -513,12 +558,9 @@ function redactExtraVars(text: string): string {
   return REDACTION;
 }
 
-/** Counts, limits and has_ flags stay readable, so a number or boolean is hidden only under a name that is itself a secret. */
-const SECRET_NAME = /^(?!(?:has|is|ask|can|use|allow|show|needs?|requires?|max|min|num)[-_])(?:[a-z0-9]+[-_])*(?:password|passphrase|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|ssh[-_]?key[-_](?:data|unlock)|authorization)$/i;
-
-/** A boolean or null is never a secret, and a number only under a name that is itself a secret. */
+/** Whether a value under a secret name prints anyway, as the rule of this run decides. */
 export function readableValue(field: string, value: unknown): boolean {
-  return value === null || typeof value === "boolean" || typeof value === "number" && !SECRET_NAME.test(field);
+  return rule.readable(field, value);
 }
 
 function hiddenField(field: string, credential: boolean, value?: unknown): boolean {
@@ -603,22 +645,19 @@ export function registerSensitiveValues(value: unknown): void {
 export function registerSentValues(value: unknown): void {
   const pending = [value];
   const seen = new WeakSet<object>();
-  const leaves = (item: unknown): void => {
-    if (typeof item === "string") registerCallerSecret(item);
-    else if (item !== null && typeof item === "object" && !seen.has(item)) {
-      seen.add(item);
-      Object.values(item).forEach(leaves);
-    }
-  };
   while (pending.length > 0) {
     const entry = pending.pop();
     if (entry === null || typeof entry !== "object" || seen.has(entry)) continue;
     seen.add(entry);
     const credential = "credential_type" in entry;
     for (const [key, raw] of Object.entries(entry)) {
-      if (isSensitiveKey(key) || (credential && key === "inputs")) leaves(raw);
+      if (isSensitiveKey(key) || (credential && key === "inputs")) registerSecretValues(raw);
       else if (key === "extra_vars" && typeof raw === "string") {
-        try { pending.push(parseYaml(raw, { logLevel: "error" })); } catch { registerCallerSecret(raw); }
+        try {
+          const parsed: unknown = parseYaml(raw, { logLevel: "error" });
+          if (rule.remembersSentText && hasSensitiveKey(parsed)) registerCallerSecret(raw);
+          pending.push(parsed);
+        } catch { registerCallerSecret(raw); }
       } else pending.push(raw);
     }
   }

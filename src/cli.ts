@@ -123,8 +123,9 @@ export async function main(options: MainOptions = {}): Promise<void> {
       }
     }
     argv = remaining;
-    // Hosted runs keep today's output: Artium decides access, so nothing is announced there.
-    configureVendorSecrets(showSecretsSetting(env, selection), !isHosted(env));
+    // Artium decides access in a hosted run, so nothing is announced there and the stricter rule applies.
+    const hosted = isHosted(env);
+    configureVendorSecrets(showSecretsSetting(env, selection), !hosted, hosted);
   } catch (error) { globalError = error; }
   if (globalError) {
     const error = formatError(globalError);

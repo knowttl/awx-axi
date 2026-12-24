@@ -89,6 +89,7 @@ With no setting, reads and writes are allowed as far as the controller's permiss
 Set `AWX_AXI_READ_ONLY=1` to block all controller writes, including raw API writes and token operations.
 Set `AWX_AXI_ALLOW_CONFIG_WRITES`, `AWX_AXI_ALLOW_DELETES`, `AWX_AXI_ALLOW_SECURITY_WRITES` or `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS` to `false` to refuse one kind of write, named or raw.
 Secrets the controller returns are hidden unless `showSecrets: true` or `AWX_AXI_SHOW_SECRETS=1` shows them. The tool's own token always stays hidden.
+A hosted run that does not show them hides every value under a name that contains a secret word, as [safety](docs/safety.md#credentials-and-data-flow) describes.
 `auth login` and `auth logout` act immediately and have no preview or confirmation switch.
 Credentials use environment references, private files or protected local state; never put secrets in command arguments or agent chat.
 These switches only restrict and grant no AWX roles, and there is no separate CLI resource allowlist, so controller RBAC decides.
@@ -116,7 +117,7 @@ Select a named profile with `--profile`; see [configuration](docs/configuration.
 | `AWX_AXI_ALLOW_CONFIG_WRITES`, `AWX_AXI_ALLOW_DELETES`, `AWX_AXI_ALLOW_SECURITY_WRITES` | `false` refuses that write family, named and raw | Unset: allowed |
 | `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS` | `false` refuses launch-time password files | Unset: allowed |
 | `AWX_AXI_SHOW_SECRETS` | Show secrets the controller returns, winning over the profile's `showSecrets` | Unset: hidden |
-| `AWX_AXI_HOSTED` | Set by Artium, so absent switches above keep refusing as before | Unset |
+| `AWX_AXI_HOSTED` | Set by Artium, so absent switches above keep refusing as before and hidden secrets follow the stricter hosted rule | Unset |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | Absolute config/state roots on Linux/macOS | `~/.config`, `~/.local/state` |
 | `APPDATA`, `LOCALAPPDATA` | Absolute config/state roots on Windows | Home's `AppData\Roaming`, `AppData\Local` |
 | `AWX_AXI_HOME` | Locate legacy token for migration diagnostic only | `~/.awx-axi` |
