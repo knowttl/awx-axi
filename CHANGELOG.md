@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.3.0](https://github.com/knowttl/awx-axi/compare/awx-axi-v0.2.0...awx-axi-v0.3.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* Config writes, deletes, security writes and credential passwords now work without any setting, and hosted runs keep their previous defaults by setting AWX_AXI_HOSTED=1. AWX_AXI_ALLOW_CONFIG_WRITES=false refuses configuration writes, AWX_AXI_ALLOW_DELETES=false refuses deletes, AWX_AXI_ALLOW_SECURITY_WRITES=false refuses writes to security routes such as users, teams, roles, tokens, credentials and settings, AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=false refuses launches that send credential passwords, and AWX_AXI_READ_ONLY=1 refuses every write. Secrets the controller returns are now hidden unless showSecrets: true or AWX_AXI_SHOW_SECRETS=1 is set.
+
+### Features
+
+* **ad-hoc:** support credential, extra-vars, limit, become, verbosity and forks on launch ([#100](https://github.com/knowttl/awx-axi/issues/100)) ([#101](https://github.com/knowttl/awx-axi/issues/101)) ([49b7233](https://github.com/knowttl/awx-axi/commit/49b723311f0673c02a93928103915193a0edfbd5))
+* allow writes by default and add one switch for returned secrets ([#127](https://github.com/knowttl/awx-axi/issues/127)) ([d9ded96](https://github.com/knowttl/awx-axi/commit/d9ded964c42e26dc20622ddddf9b7061cf08d5c1))
+* publish command effects and allow raw bulk job launch ([#125](https://github.com/knowttl/awx-axi/issues/125)) ([44370f8](https://github.com/knowttl/awx-axi/commit/44370f85300592aec7c58d17007d579bc243f758))
+* **test:** add test:selective command with full-suite fallback ([#99](https://github.com/knowttl/awx-axi/issues/99)) ([9a38295](https://github.com/knowttl/awx-axi/commit/9a38295486a752a63b858fe4840b07d1d953b1e1))
+
+
+### Bug Fixes
+
+* honour injected HOME in profile paths and run packaged help checks concurrently ([#97](https://github.com/knowttl/awx-axi/issues/97)) ([3f992c1](https://github.com/knowttl/awx-axi/commit/3f992c1420e922fd635898cecd495b79ff76c78f))
+* leave Codex config.toml untouched when installing hooks ([#126](https://github.com/knowttl/awx-axi/issues/126)) ([d4a844c](https://github.com/knowttl/awx-axi/commit/d4a844cbd172b9f70eed42d0a2bb9f834c368aae))
+* match SCM credentials from the scheme separator ([#124](https://github.com/knowttl/awx-axi/issues/124)) ([c59ee5c](https://github.com/knowttl/awx-axi/commit/c59ee5c900067b16f89c90608d1264f4026ef469))
+* never move or remove a live file lock during stale-lock reclamation ([#119](https://github.com/knowttl/awx-axi/issues/119)) ([d58d47f](https://github.com/knowttl/awx-axi/commit/d58d47fe9196d99451bb8ea417746e294510d634))
+* **test:** retired-gate guard catches dotted name, all Markdown extensions, real changelogs only ([#117](https://github.com/knowttl/awx-axi/issues/117)) ([6e427d9](https://github.com/knowttl/awx-axi/commit/6e427d91d9d161c99494704dc35df93f5887f53a))
+
 ## [0.2.0](https://github.com/knowttl/awx-axi/compare/awx-axi-v0.1.15...awx-axi-v0.2.0) (2026-12-01)
 
 
