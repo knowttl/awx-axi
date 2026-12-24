@@ -8,32 +8,23 @@
  */
 import { isAlias, isNode, isScalar, parse as parseYaml, parseDocument, visit } from "yaml";
 
-/**
- * Credentials embedded in an SCM URL: `https://user:token@github.com/org/repo`.
- * Both the userinfo and the whole `user:pass` pair go, since a bare username in
- * a clone URL is often the token itself. The userinfo runs to the last `@`
- * before the path, because a password may itself contain `@`. The pattern finds
- * `://` first and then looks back for the scheme, because starting at the scheme
- * is quadratic on long alphanumeric runs. Text without a scheme is left for the
- * `$encrypted$` step.
- */
-const SCM_CREDENTIAL = /:\/\/(?<=[a-z][a-z0-9+.-]*:\/\/)[^\s/]+@/gi;
-
-/** AWX's own marker for a value it already replaced, plus anything trailing it. */
-const ENCRYPTED = /\$encrypted\$[^\s"'&]*/g;
-
 export const REDACTION = "***";
 
 /** Values under these keys are AWX access tokens and stay hidden even when vendor secrets are shown. */
 const ACCESS_TOKEN_KEY = /token|authorization$/i;
 
-/** Each stored form: `long` forms match anywhere, others only as a whole word, and an own credential's short form also right after a percent escape. */
-const secrets = new Map<string, { long: boolean; credential: boolean }>();
+/**
+ * Each stored form: `long` forms match anywhere, others only as a whole word,
+ * and an own credential's short form also right after a percent escape. A
+ * `quiet` form, of an own credential or the caller's secret, is never announced.
+ */
+interface Stored { readonly long: boolean; readonly credential: boolean; readonly quiet: boolean }
+const secrets = new Map<string, Stored>();
 /** The tool's own credentials. */
 const known = new Set<string>();
 /** Secrets the caller sent, which never cause the notice. */
 const caller = new Set<string>();
-let ordered: { form: Form; long: boolean; credential: boolean }[] | undefined;
+let ordered: (Stored & { form: Form })[] | undefined;
 const trustedFields = new WeakMap<object, ReadonlySet<string>>();
 const RAW_OUTPUT = Symbol("raw output");
 
@@ -152,7 +143,7 @@ function asciiJson(secret: string): string {
 }
 
 /** Encoded forms are stored only for a real credential, never for other values of an answer. */
-function store(secret: string, credential = false): void {
+function store(secret: string, credential = false, quiet = credential): void {
   if (secret.length === 0) return;
   const json = JSON.stringify(secret).slice(1, -1);
   const plain = [secret, json];
@@ -166,8 +157,8 @@ function store(secret: string, credential = false): void {
   const forms: [string, boolean][] = [...plain.map((form): [string, boolean] => [form, secret.length >= 8]), ...credential ? encodedForms(secret).map((form): [string, boolean] => [form, true]) : []];
   for (const [form, wide] of forms) {
     const before = secrets.get(form);
-    const entry = { long: before?.long === true || wide, credential: before?.credential === true || credential };
-    if (before?.long !== entry.long || before.credential !== entry.credential) ordered = undefined;
+    const entry = { long: before?.long === true || wide, credential: before?.credential === true || credential, quiet: before?.quiet === true || quiet };
+    if (before?.long !== entry.long || before.credential !== entry.credential || before.quiet !== entry.quiet) ordered = undefined;
     secrets.set(form, entry);
   }
 }
@@ -182,41 +173,39 @@ export function registerSecret(secret: string): void {
 export function registerCallerSecret(secret: string): void {
   if (secret.length === 0) return;
   caller.add(secret);
-  store(secret);
-}
-
-/** The caller's secrets as whole words of an error message, longest first. */
-export function hideCallerWords(text: string, extra: readonly string[] = []): string {
-  return [...new Set([...caller, ...extra.filter((value) => value !== "")])].sort((a, b) => b.length - a.length)
-    .reduce((result, value) => result.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`, "gu"), REDACTION), text);
+  store(secret, false, true);
 }
 
 function rememberedFlag(value: unknown): value is number | boolean {
   return rule.remembersFlags && (typeof value === "number" || typeof value === "boolean");
 }
 
-/** The leaves of a hidden value the rule remembers, and the value itself when it is a number hidden under a secret name. */
-function eachLeaf(value: unknown, visit: (leaf: string) => void): void {
+/**
+ * Everything inside a hidden value: its string leaves, the numbers and booleans
+ * the rule remembers, and the value itself when it is a number. Every way to
+ * remember a hidden value walks it here, and `extra_vars` text in it also goes
+ * to `text`, which reads the secrets it holds.
+ */
+function eachLeaf(value: unknown, visit: (leaf: string) => void, text: (extraVars: string) => void = registerExtraVars): void {
   if (typeof value === "number") return visit(String(value));
-  const pending = [value];
+  const pending: [string, unknown][] = [["", value]];
   const seen = new WeakSet<object>();
   while (pending.length > 0) {
-    const entry = pending.pop();
-    if (typeof entry === "string" || rememberedFlag(entry)) visit(String(entry));
-    else if (entry !== null && typeof entry === "object" && !seen.has(entry)) {
+    const [key, entry] = pending.pop()!;
+    if (typeof entry === "string" || rememberedFlag(entry)) {
+      visit(String(entry));
+      if (key === "extra_vars" && typeof entry === "string") text(entry);
+    } else if (entry !== null && typeof entry === "object" && !seen.has(entry)) {
       seen.add(entry);
-      pending.push(...Object.values(entry));
+      for (const [name, raw] of Object.entries(entry)) pending.push([Array.isArray(entry) ? key : name, raw]);
     }
   }
 }
 
-/** Outside the hosted rule a boolean, null or number is never registered, so counts and flags stay readable. */
-export function registerSecretValues(value: unknown, seen = new WeakSet<object>()): void {
-  if (typeof value === "string" || rememberedFlag(value)) registerCallerSecret(String(value));
-  else if (value !== null && typeof value === "object" && !seen.has(value)) {
-    seen.add(value);
-    for (const entry of Object.values(value)) registerSecretValues(entry, seen);
-  }
+/** A secret the caller sent. Outside the hosted rule a boolean, null or number is never registered, so counts and flags stay readable. */
+export function registerSecretValues(value: unknown): void {
+  if (typeof value === "number" && !rememberedFlag(value)) return;
+  eachLeaf(value, registerCallerSecret, registerSentText);
 }
 
 /** Note a value the controller returned that was hidden, unless it is a placeholder, the own credential or the caller's secret. */
@@ -245,8 +234,8 @@ export function vendorSecretsHidden(): boolean {
   return noticeEnabled && vendorHidden;
 }
 
-function orderedSecrets(): { form: Form; long: boolean; credential: boolean }[] {
-  ordered ??= [...secrets].sort(([a], [b]) => b.length - a.length).map(([text, { long, credential }]) => ({ form: compileForm(text), long, credential }));
+function orderedSecrets(): (Stored & { form: Form })[] {
+  ordered ??= [...secrets].sort(([a], [b]) => b.length - a.length).map(([text, stored]) => ({ form: compileForm(text), ...stored }));
   return ordered;
 }
 
@@ -296,56 +285,139 @@ function exactMatches(text: string, pattern: string, visit: (start: number) => v
   }
 }
 
+/** A part of the text to hide. The tail after `$encrypted$` goes without a marker of its own. */
+interface Hit { readonly start: number; end: number; readonly tail?: boolean }
+
 /**
- * Every stored form, longest first, found in the original text. Overlapping
- * finds merge into one `***`, so no part of either secret is left. A short form
- * is a whole word, where text already hidden counts as `***` as it did when
- * each form was replaced in turn.
+ * Every stored form and every one of `words`, longest first, found in the
+ * original text, in text order, and marked in `quiet` when it is never announced. A short form
+ * and one of `words` is a whole word, where text already hidden counts as `***`
+ * as it did when each form was replaced in turn.
  */
-function hideStored(text: string, edits: Edit[]): string {
-  let hidden: Uint8Array | undefined;
-  const spans: [number, number][] = [];
-  const free = (at: number, before: boolean) => hidden?.[before ? at - 1 : at] === 1 || !wordAt(text, at, before);
-  for (const { form, long, credential } of orderedSecrets()) {
+function storedHits(text: string, quiet: Uint8Array, words: readonly string[]): Hit[] {
+  const hidden = new Uint8Array(text.length);
+  const hits: Hit[] = [];
+  const free = (at: number, before: boolean) => hidden[before ? at - 1 : at] === 1 || !wordAt(text, at, before);
+  const extra = words.filter(Boolean).map((word) => ({ form: compileForm(word), long: false, credential: false, quiet: true }));
+  const forms = extra.length === 0 ? orderedSecrets() : [...orderedSecrets(), ...extra].sort((a, b) => b.form.text.length - a.form.text.length);
+  for (const { form, long, credential, quiet: silent } of forms) {
     const length = form.text.length;
     let marked = 0;
+    let last: Hit | undefined;
     const visit = (start: number) => {
       const end = start + length;
       if (!long && (!free(end, false) || !free(start, true) && !(credential && /%[0-9a-f]{0,2}$/i.test(text.slice(Math.max(0, start - 3), start))))) return;
-      spans.push([start, end]);
-      hidden ??= new Uint8Array(text.length);
+      if (last !== undefined && start < last.end) last.end = end;
+      else hits.push(last = { start, end });
       hidden.fill(1, Math.max(start, marked), end);
+      if (silent) quiet.fill(1, Math.max(start, marked), end);
       marked = Math.max(marked, end);
     };
     if (form.anyCase.size === 0) exactMatches(text, form.text, visit);
     else for (let at = text.indexOf(form.anchor, form.offset); at !== -1; at = text.indexOf(form.anchor, at + 1)) if (formAt(text, at - form.offset, form)) visit(at - form.offset);
   }
-  if (hidden === undefined) return text;
-  // A stored `$encrypted$` takes what trails it along, since the marker is gone when its own pass runs.
-  for (const { index, 0: match } of text.matchAll(ENCRYPTED)) if (hidden[index] === 1) spans.push([index, index + match.length]);
-  spans.sort(([a], [b]) => a - b);
-  let result = "";
-  let from = 0;
-  let open: [number, number] | undefined;
-  const close = () => {
-    if (open === undefined) return;
-    result += text.slice(from, open[0]) + REDACTION;
-    edits.push([open[0], open[1], REDACTION.length]);
-    from = open[1];
-  };
-  for (const span of spans) {
-    // Overlapping finds merge, and finds that only touch stay separate, as replacing them in turn did.
-    if (open !== undefined && span[0] < open[1]) open[1] = Math.max(open[1], span[1]);
-    else { close(); open = [...span]; }
-  }
-  close();
-  return result + text.slice(from);
+  return hits.sort((a, b) => a.start - b.start);
 }
 
-/** One replacement: its start and end in the text before it, and the length written there. */
+/** Private key blocks, in one pass: each BEGIN closes at the nearest END after it. */
+function privateKeyHits(text: string): Hit[] {
+  const begin = /-----BEGIN [^-]*PRIVATE KEY-----/g;
+  const close = /-----END [^-]*PRIVATE KEY-----/g;
+  const hits: Hit[] = [];
+  for (let match = begin.exec(text); match !== null; match = begin.exec(text)) {
+    close.lastIndex = begin.lastIndex;
+    // No END after this BEGIN means none after any later BEGIN either.
+    if (!close.test(text)) break;
+    hits.push({ start: match.index, end: close.lastIndex });
+    begin.lastIndex = close.lastIndex;
+  }
+  return hits;
+}
+
+/** JWTs, matched as one run per candidate so a long dot-free run is scanned once. */
+function jwtHits(text: string): Hit[] {
+  return matchHits(text, /\beyJ[\w-]+(?:\.[\w-]+\.[\w-]+)?/g).filter(({ start, end }) => text.slice(start, end).includes("."));
+}
+
+function matchHits(text: string, pattern: RegExp, tail = false): Hit[] {
+  return Array.from(text.matchAll(pattern), ({ index, 0: match }) => ({ start: index, end: index + match.length, tail }));
+}
+
+/**
+ * The secret part of each text pattern. A `vendor` pattern is shown with the
+ * switch on and announced when hidden.
+ *
+ * - `AccountKey=` and `sig=` values.
+ * - Credentials embedded in an SCM URL: `https://user:token@github.com/org/repo`.
+ *   Both the userinfo and the whole `user:pass` pair go, since a bare username
+ *   in a clone URL is often the token itself. The userinfo runs to the last `@`
+ *   before the path, because a password may itself contain `@`. The pattern
+ *   finds `://` first and then looks back for the scheme, because starting at
+ *   the scheme is quadratic on long alphanumeric runs.
+ * - Anything trailing AWX's own marker for a value it already replaced.
+ */
+interface Pattern { readonly hits: (text: string) => Hit[]; readonly vendor?: true }
+const patterns = (userinfo: RegExp): readonly Pattern[] => [
+  { hits: privateKeyHits },
+  { hits: jwtHits },
+  { hits: (text) => matchHits(text, /(?<=\bAccountKey=)[^;\s]+/gi), vendor: true },
+  { hits: (text) => matchHits(text, /(?<=[?&]sig=)[^&\s]+/gi), vendor: true },
+  { hits: (text) => matchHits(text, userinfo), vendor: true },
+  { hits: (text) => matchHits(text, /(?<=\$encrypted\$)[^\s"'&]+/g, true) },
+];
+const PATTERNS = patterns(/(?<=[a-z][a-z0-9+.-]*:\/\/)[^\s/]+(?=@)/gi);
+/** The patterns of version 0.2, whose userinfo ran to the first `@` only, which leaves the `$encrypted$` pattern more text. */
+const FIRST_PATTERNS = patterns(/(?<=[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+(?=@)/gi);
+
+/** The text with every part, given in text order, blanked at the same length, or only the characters in them that end a pattern. */
+function blanked(text: string, hits: readonly Hit[], ends = false): string {
+  let result = "";
+  let done = 0;
+  for (const { start, end } of hits) {
+    if (end <= done) continue;
+    const from = Math.max(start, done);
+    result += text.slice(done, from) + (ends ? text.slice(from, end).replace(/[\s/;&"']/g, "*") : "*".repeat(end - from));
+    done = end;
+  }
+  return result + text.slice(done);
+}
+
+/**
+ * Every part of the text to hide, in the coordinates of the original. The
+ * patterns run in turn over the original, so a stored secret such as `https`
+ * or `-5-` never takes away text a pattern needs. They also run over the text
+ * with the stored secrets blanked, as earlier versions replaced those first,
+ * and with only the separators in them blanked, since a stored secret that
+ * holds a space would otherwise end a pattern early.
+ */
+function hiddenParts(text: string, from: number, words: readonly string[]): Hit[] {
+  const quiet = new Uint8Array(text.length);
+  const stored = storedHits(text, quiet, words);
+  const hits = [...stored];
+  const replaced = blanked(text, stored);
+  const runs = [...new Set([text, replaced, blanked(text, stored, true)])].map((start) => ({ start, rules: PATTERNS }));
+  if (replaced.includes("$encrypted$")) runs.push({ start: replaced, rules: FIRST_PATTERNS });
+  for (const { start: first, rules } of runs) {
+    let seen = first;
+    for (const { hits: find, vendor } of rules) {
+      if (vendor && showing()) continue;
+      const found = find(seen);
+      for (const hit of found) {
+        const { start, end } = hit;
+        if (!vendor) quiet.fill(1, start, end);
+        else if (start >= from && quiet.subarray(start, end).includes(0)) noteVendor(text.slice(start, end));
+        hits.push(hit);
+      }
+      if (found.length > 0) seen = blanked(seen, found);
+    }
+  }
+  return hits;
+}
+
+/** One replacement: its start and end in the original text, and the length written there. */
 type Edit = [number, number, number];
 
-/** Where an offset of the text before a pass lands after it. An offset inside a replaced part moves to its start. */
+/** Where an offset of the original text lands in the redacted one. An offset inside a replaced part moves to its start. */
 function moved(at: number, edits: readonly Edit[]): number {
   let delta = 0;
   for (const [start, end, length] of edits) {
@@ -356,68 +428,38 @@ function moved(at: number, edits: readonly Edit[]): number {
   return at + delta;
 }
 
-function replaceTracked(text: string, pattern: RegExp, replace: (offset: number, match: string, ...groups: string[]) => string, edits: Edit[]): string {
-  return text.replace(pattern, (match: string, ...rest: unknown[]) => {
-    const offset = rest.find((item) => typeof item === "number") as number;
-    const replacement = replace(offset, match, ...rest.slice(0, rest.indexOf(offset)) as string[]);
-    edits.push([offset, offset + match.length, replacement.length]);
-    return replacement;
-  });
-}
-
-/** Private key blocks, in one pass: each BEGIN closes at the nearest END after it. */
-function redactPrivateKeys(text: string, edits: Edit[]): string {
-  const begin = /-----BEGIN [^-]*PRIVATE KEY-----/g;
-  const close = /-----END [^-]*PRIVATE KEY-----/g;
+/** Replaces every hidden part once and returns the text with `from`, an offset of the original, moved to where it lands. */
+function redactTracked(text: string, from: number, words: readonly string[] = []): { text: string; from: number } {
+  const hits = hiddenParts(text, from, words);
+  if (hits.length === 0) return { text, from };
+  const edits: Edit[] = [];
   let result = "";
-  let end = 0;
-  for (let match = begin.exec(text); match !== null; match = begin.exec(text)) {
-    close.lastIndex = begin.lastIndex;
-    // No END after this BEGIN means none after any later BEGIN either.
-    if (!close.test(text)) break;
-    result += text.slice(end, match.index) + REDACTION;
-    edits.push([match.index, close.lastIndex, REDACTION.length]);
-    end = begin.lastIndex = close.lastIndex;
-  }
-  return result + text.slice(end);
-}
-
-/** JWTs, matched as one run per candidate so a long dot-free run is scanned once. */
-function redactJwts(text: string, edits: Edit[]): string {
-  return replaceTracked(text, /\beyJ[\w-]+(\.[\w-]+\.[\w-]+)?/g, (_, run, rest?: string) => (rest === undefined ? run : REDACTION), edits);
-}
-
-/** A vendor pattern, announced only when the value was hidden at or after `from`, the start of the printed part. */
-function vendorPattern(text: string, from: number, pattern: RegExp, replace: (match: string, ...groups: string[]) => string, secret: (match: string, ...groups: string[]) => string, edits: Edit[]): string {
-  if (showing()) return text;
-  return replaceTracked(text, pattern, (offset, match, ...groups) => {
-    if (offset >= from) noteVendor(secret(match, ...groups));
-    return replace(match, ...groups);
-  }, edits);
-}
-
-/** Runs every pass over the whole text and returns it with `from`, an offset of the original, moved to where it lands. */
-function redactTracked(text: string, from: number): { text: string; from: number } {
-  let at = from;
-  const pass = (run: (edits: Edit[]) => string): string => {
-    const edits: Edit[] = [];
-    const result = run(edits);
-    at = moved(at, edits);
-    return result;
+  let done = 0;
+  let open: { start: number; end: number; tail?: boolean } | undefined;
+  const close = () => {
+    if (open === undefined) return;
+    const marker = open.tail ? "" : REDACTION;
+    result += text.slice(done, open.start) + marker;
+    edits.push([open.start, open.end, marker.length]);
+    done = open.end;
   };
-  let safe = pass((edits) => hideStored(text, edits));
-  safe = pass((edits) => redactPrivateKeys(safe, edits));
-  safe = pass((edits) => redactJwts(safe, edits));
-  safe = pass((edits) => vendorPattern(safe, at, /\bAccountKey=([^;\s]+)/gi, () => `AccountKey=${REDACTION}`, (_, value) => value!, edits));
-  safe = pass((edits) => vendorPattern(safe, at, /([?&]sig=)([^&\s]+)/gi, (_, prefix) => `${prefix}${REDACTION}`, (_, __, value) => value!, edits));
-  safe = pass((edits) => vendorPattern(safe, at, SCM_CREDENTIAL, () => `://${REDACTION}@`, (match) => match.slice(3, -1), edits));
-  safe = pass((edits) => replaceTracked(safe, ENCRYPTED, () => "$encrypted$", edits));
-  return { text: safe, from: at };
+  for (const hit of hits.sort((a, b) => a.start - b.start || Number(b.tail ?? false) - Number(a.tail ?? false))) {
+    // Overlapping parts merge, and parts that only touch stay separate, as replacing them in turn did. A tail joins what hides its marker.
+    if (open !== undefined && (hit.start < open.end || hit.tail && hit.start === open.end)) open.end = Math.max(open.end, hit.end);
+    else { close(); open = { ...hit }; }
+  }
+  close();
+  return { text: result + text.slice(done), from: moved(from, edits) };
 }
 
 /** Redact one log body. Applied to every log body awx-axi prints. */
 export function redact(text: string): string {
   return redactTracked(text, 0).text;
+}
+
+/** Redact a reason that may echo what the caller sent, so those values are hidden as whole words in the same pass. */
+export function redactEcho(text: string, sent: readonly string[]): string {
+  return redactTracked(text, 0, sent).text;
 }
 
 /**
@@ -542,6 +584,23 @@ function accessTokenRanges(text: string): [number, number][] | undefined {
   return ranges;
 }
 
+/** The secrets `extra_vars` text of the controller holds, and the text itself when it holds one or does not parse. */
+function registerExtraVars(text: string): void {
+  if (showing()) {
+    hideAccessTokenText(text);
+    return;
+  }
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(text, { logLevel: "error" });
+  } catch {
+    store(text);
+    return;
+  }
+  if (hasSensitiveKey(parsed)) store(text);
+  registerSensitiveValues(parsed);
+}
+
 function redactExtraVars(text: string): string {
   if (showing()) return hideAccessTokenText(text);
   let parsed: unknown;
@@ -553,7 +612,7 @@ function redactExtraVars(text: string): string {
   }
   if (!hasSensitiveKey(parsed)) return redact(text);
   // The leaves decide the notice, so text holding only $encrypted$ or the caller's secret is not announced.
-  redactValue(parsed);
+  renderValue(parsed);
   store(text);
   return REDACTION;
 }
@@ -569,7 +628,16 @@ function hiddenField(field: string, credential: boolean, value?: unknown): boole
   return !showing() || ACCESS_TOKEN_KEY.test(field);
 }
 
-export function redactValue(value: unknown, key = "", ancestors = new WeakSet<object>()): unknown {
+/**
+ * Remembers every secret of the value first and renders it after, so a short
+ * secret never hides part of a longer one that a later field brings.
+ */
+export function redactValue(value: unknown, key = ""): unknown {
+  registerSensitiveValues(value, key);
+  return renderValue(value, key);
+}
+
+function renderValue(value: unknown, key = "", ancestors = new WeakSet<object>()): unknown {
   if (typeof value === "string") {
     if (caller.has(value)) return REDACTION;
     return key === "extra_vars" ? redactExtraVars(value) : redact(value);
@@ -578,12 +646,12 @@ export function redactValue(value: unknown, key = "", ancestors = new WeakSet<ob
   if (ancestors.has(value)) return REDACTION;
   ancestors.add(value);
   try {
-    if (Array.isArray(value)) return value.map((entry) => redactValue(entry, key, ancestors));
+    if (Array.isArray(value)) return value.map((entry) => renderValue(entry, key, ancestors));
     const credential = "credential_type" in value;
     const trusted = trustedFields.get(value);
     const result = Object.fromEntries(Object.entries(value).map(([field, raw]) => {
       if (trusted?.has(field)) return [field, raw];
-      if (!hiddenField(field, credential, raw)) return [field, redactValue(raw, field, ancestors)];
+      if (!hiddenField(field, credential, raw)) return [field, renderValue(raw, field, ancestors)];
       // Access tokens stay hidden with the switch on, so hiding one is not announced.
       if (ACCESS_TOKEN_KEY.test(field)) eachLeaf(raw, registerSecret);
       else hideVendorValue(raw);
@@ -603,11 +671,6 @@ export function secretFieldValue(field: string, value: unknown, render: (value: 
   return REDACTION;
 }
 
-/** Stores the access tokens of a controller message first, so an echo in any other field of it is hidden too. */
-export function registerAccessTokens(record: Record<string, unknown>): void {
-  for (const [field, value] of Object.entries(record)) if (ACCESS_TOKEN_KEY.test(field) && isSensitiveKey(field) && !readableValue(field, value)) eachLeaf(value, registerSecret);
-}
-
 /** One secret-bearing value the controller returned, hidden unless the switch shows it. */
 export function vendorSecret(value: unknown, render: (value: unknown) => unknown): unknown {
   if (showing()) return render(value);
@@ -620,47 +683,51 @@ export function trustFields<T extends object>(value: T, fields: readonly string[
   return value;
 }
 
-export function registerSensitiveValues(value: unknown): void {
-  const pending = [value];
+/** Hands every hidden field of a value to `hide` and every `extra_vars` text outside one to `text`. */
+function eachSecret(value: unknown, key: string, hides: (field: string, credential: boolean, raw: unknown) => boolean, hide: (field: string, raw: unknown) => void, text: (extraVars: string) => void): void {
+  const pending: [string, unknown][] = [[key, value]];
   const seen = new WeakSet<object>();
   while (pending.length > 0) {
-    const entry = pending.pop();
+    const [name, entry] = pending.pop()!;
+    if (typeof entry === "string" && name === "extra_vars") text(entry);
     if (entry === null || typeof entry !== "object" || seen.has(entry)) continue;
     seen.add(entry);
     const credential = "credential_type" in entry;
     const trusted = trustedFields.get(entry);
-    for (const [key, raw] of Object.entries(entry)) {
-      if (trusted?.has(key)) continue;
-      if (hiddenField(key, credential, raw)) eachLeaf(raw, ACCESS_TOKEN_KEY.test(key) ? registerSecret : store);
-      else if (key === "extra_vars" && typeof raw === "string") {
-        const before = vendorHidden;
-        redactExtraVars(raw);
-        vendorHidden = before;
-      } else pending.push(raw);
+    for (const [field, raw] of Object.entries(entry)) {
+      if (trusted?.has(field)) continue;
+      if (hides(field, credential, raw)) hide(field, raw);
+      else pending.push([Array.isArray(entry) ? name : field, raw]);
     }
   }
 }
 
+/** Remembers what the controller returned under secret names, before any of it is rendered. */
+export function registerSensitiveValues(value: unknown, key = ""): void {
+  eachSecret(value, key, hiddenField, (field, raw) => eachLeaf(raw, ACCESS_TOKEN_KEY.test(field) ? registerSecret : store), registerExtraVars);
+}
+
+/** Remembers the secrets of one answer. In a 400 a list under `extra_vars` holds messages about it, not `extra_vars` text, so those stay readable. */
+export function registerAnswer(body: unknown, status: number): void {
+  const refused = status === 400 && body !== null && typeof body === "object" && "extra_vars" in body && Array.isArray(body.extra_vars);
+  registerSensitiveValues(refused ? { ...body, extra_vars: { messages: body.extra_vars } } : body);
+}
+
 /** What the caller sends under a secret name is hidden as main hid it, whatever the switch says. */
 export function registerSentValues(value: unknown): void {
-  const pending = [value];
-  const seen = new WeakSet<object>();
-  while (pending.length > 0) {
-    const entry = pending.pop();
-    if (entry === null || typeof entry !== "object" || seen.has(entry)) continue;
-    seen.add(entry);
-    const credential = "credential_type" in entry;
-    for (const [key, raw] of Object.entries(entry)) {
-      if (isSensitiveKey(key) || (credential && key === "inputs")) registerSecretValues(raw);
-      else if (key === "extra_vars" && typeof raw === "string") {
-        try {
-          const parsed: unknown = parseYaml(raw, { logLevel: "error" });
-          if (rule.remembersSentText && hasSensitiveKey(parsed)) registerCallerSecret(raw);
-          pending.push(parsed);
-        } catch { registerCallerSecret(raw); }
-      } else pending.push(raw);
-    }
+  eachSecret(value, "", (field, credential) => isSensitiveKey(field) || (credential && field === "inputs"), (_, raw) => registerSecretValues(raw), registerSentText);
+}
+
+function registerSentText(text: string): void {
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(text, { logLevel: "error" });
+  } catch {
+    registerCallerSecret(text);
+    return;
   }
+  if (rule.remembersSentText && hasSensitiveKey(parsed)) registerCallerSecret(text);
+  registerSentValues(parsed);
 }
 
 export function rawOutput(value: string): Record<string, unknown> {

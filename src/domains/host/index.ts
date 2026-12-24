@@ -306,13 +306,13 @@ function* inspectPlan(input: SubcommandInput): Plan<DomainResult> {
   }
   const inventory = typeof input.flags.inventory === "string" ? parseInventory(input.flags.inventory) : undefined;
   const budget: ReadBudget = { remaining: 100, deadline: Date.now() + 60_000 };
-  const hosts: RecordValue[] = [];
+  const inspected: RecordValue[] = [];
   let stopped: string | undefined;
   let ambiguous = false;
   const rowLimit = Math.floor(17_000 / selectors.length);
 
   for (const selector of selectors) {
-    let row: RecordValue = { selector, status: "complete", complete: true };
+    const row: RecordValue = { selector, status: "complete", complete: true };
     let id: number | undefined;
     if (stopped !== undefined) {
       row.status = "skipped";
@@ -372,9 +372,13 @@ function* inspectPlan(input: SubcommandInput): Plan<DomainResult> {
         if (error.code === "REQUEST_BUDGET" || error.code === "TIME_BUDGET") stopped = error.code;
       }
     }
-    const help = `Run \`awx-axi host show ${id ?? "<id>"}\` for full details`;
-    row.help = help;
-    row = redactValue(trustFields(row, ["status", "code"])) as RecordValue;
+    row.help = `Run \`awx-axi host show ${id ?? "<id>"}\` for full details`;
+    inspected.push(row);
+  }
+  // Rendered only after every read, so a secret of one host is known in every row.
+  const hosts: RecordValue[] = [];
+  for (const raw of inspected) {
+    const row = redactValue(trustFields(raw, ["status", "code"])) as RecordValue;
     const selectorError = record(row.error);
     if (Array.isArray(selectorError.candidates) && encode({ hosts: [row] }).length > rowLimit) {
       const candidates = selectorError.candidates;

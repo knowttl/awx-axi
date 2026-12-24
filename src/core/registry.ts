@@ -8,7 +8,7 @@
  */
 import { validationError } from "./errors.js";
 import type { PageBudget } from "./paginate.js";
-import { registerSensitiveValues, registerSentValues } from "./redact.js";
+import { registerAnswer, registerSensitiveValues, registerSentValues } from "./redact.js";
 import {
   assertNoSecretFlags,
   assertUsableArity,
@@ -263,7 +263,7 @@ export async function runPlan<T>(
       step = plan.throw(error);
       continue;
     }
-    if (request.kind === "read" || request.kind === "write") registerSensitiveValues((result as AwxResponse).body);
+    if (request.kind === "read" || request.kind === "write") registerAnswer((result as AwxResponse).body, (result as AwxResponse).status);
     if (request.kind === "readPaged") registerSensitiveValues((result as PagedResult).rows);
     step = plan.next(result);
   }
