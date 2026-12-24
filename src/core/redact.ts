@@ -469,14 +469,14 @@ const MAYBE_TOKEN_NAME = /token|authorization|[\\!%]/i;
 /** YAML reads the marker of an already hidden value as an alias with this name. */
 const HIDDEN_ALIAS = REDACTION.slice(1);
 
-/** Where the token-named values stand, or undefined when an error, an alias or a key that is not plain leaves that open. */
+/** Where the token-named values stand, or undefined when an error or YAML beyond plain keys and values leaves that open. */
 function accessTokenRanges(text: string): [number, number][] | undefined {
   const document = parseDocument(text, { uniqueKeys: false });
-  // AWX reads YAML 1.1, where these also end a line, a tagged key may decode to another name, and plain text may not start with ? or : inside brackets.
+  // AWX reads YAML 1.1, where these also end a line, an anchor or tagged key may hold another name, and plain text may not start with ? or : inside brackets.
   let open = document.errors.length > 0 || /\r(?!\n)|[\u0085\u2028\u2029]/.test(text);
   visit(document, {
     Node(_, node) {
-      if (isAlias(node) ? node.source !== HIDDEN_ALIAS : node.anchor === HIDDEN_ALIAS) open = true;
+      if (isAlias(node) ? node.source !== HIDDEN_ALIAS : node.anchor !== undefined) open = true;
       if (isScalar(node) && node.type === "PLAIN" && /^[?:]/.test(node.source ?? "")) open = true;
     },
     Pair(_, pair) { open ||= pair.key !== null && !(isScalar(pair.key) && pair.key.tag === undefined); },

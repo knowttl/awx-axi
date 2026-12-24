@@ -227,6 +227,7 @@ describe("secrets the controller returns", () => {
     ["a binary key name with a stray sign", "!!binary dG9r-ZW4=: synthetic-line-1\n"],
     ["a question mark right before a quoted key", "{?\"token\":\"synthetic-line-1\"}"],
     ["a question mark right before a tagged key in a list", "[?!!binary dG9rZW4=: \"synthetic-line-1\"]"],
+    ["an anchor glued to a key", "&a:token: synthetic-line-1\n"],
     ["a merge key", "raw: &r\n  k: synthetic-line-1\ntoken:\n  <<: *r\n"],
     ["an alias as the key", "name: &k token\n*k : synthetic-line-1\n"],
     ["a list as the key", "? [token, x]\n: synthetic-line-1\n"],
