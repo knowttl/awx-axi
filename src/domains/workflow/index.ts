@@ -23,6 +23,7 @@ import {
   readableValue,
   redact,
   redactValue,
+  registerSensitiveValues,
   vendorSecret,
 } from "../../core/redact.js";
 import { pollUntilTerminal, succeeded } from "../../core/poll.js";
@@ -654,9 +655,9 @@ function isSafelyRepresentablePromptValue(value: unknown): boolean {
   return true;
 }
 
-function parseSafePromptValue(value: unknown): unknown {
+function parsePromptValue(value: unknown): unknown {
   if (typeof value !== "string") {
-    return safePromptValue(value);
+    return value;
   }
 
   let parsed: unknown;
@@ -670,9 +671,7 @@ function parseSafePromptValue(value: unknown): unknown {
     }
   }
 
-  return isSafelyRepresentablePromptValue(parsed)
-    ? safePromptValue(parsed)
-    : REDACTION;
+  return isSafelyRepresentablePromptValue(parsed) ? parsed : REDACTION;
 }
 
 function safePromptString(value: unknown): string | null {
@@ -680,10 +679,17 @@ function safePromptString(value: unknown): string | null {
 }
 
 function promptFields(node: RecordValue): RecordValue {
+  const prompts = {
+    extra_data: parsePromptValue(node.extra_data),
+    survey_passwords: parsePromptValue(node.survey_passwords),
+    char_prompts: parsePromptValue(node.char_prompts),
+  };
+  // Prompts may be text, so their secrets are known only now, and every one must be before any field is rendered.
+  registerSensitiveValues(prompts);
   return {
-    extra_data: parseSafePromptValue(node.extra_data),
-    survey_passwords: parseSafePromptValue(node.survey_passwords),
-    char_prompts: parseSafePromptValue(node.char_prompts),
+    extra_data: safePromptValue(prompts.extra_data),
+    survey_passwords: safePromptValue(prompts.survey_passwords),
+    char_prompts: safePromptValue(prompts.char_prompts),
     limit: safePromptString(node.limit),
     scm_branch: safePromptString(node.scm_branch),
     job_type: safePromptString(node.job_type),

@@ -36,6 +36,7 @@ Have your secret manager inject `PRODUCTION_PAT`, then run `awx-axi auth status 
 
 `showSecrets: true` shows secrets the controller returns for this profile.
 Absent means hidden, and `AWX_AXI_SHOW_SECRETS` wins when set.
+A hosted run that does not show them follows the stricter rule in [safety](safety.md#credentials-and-data-flow).
 See [safety](safety.md#credentials-and-data-flow) for what stays hidden either way.
 
 `token` accepts exactly one reference: `{"env":"NAME"}`, `{"file":"/absolute/private/token"}` or `{"stored":true}`.

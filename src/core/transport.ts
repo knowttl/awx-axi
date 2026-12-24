@@ -11,7 +11,7 @@ import { ResponseDiagnostics } from "../response-diagnostics.js";
 import { walkPages, type PageBudget } from "./paginate.js";
 import { booleanEnv, writeLogPath } from "./profiles.js";
 import { PrivateFiles } from "./private-file.js";
-import { hideCallerWords, isSensitiveKey, redact, REDACTION } from "./redact.js";
+import { isSensitiveKey, redact, REDACTION } from "./redact.js";
 import { createTlsFetch } from "./tls-fetch.js";
 
 /** Query parameters for a read. Values are serialized by the implementation. */
@@ -232,11 +232,10 @@ export function controllerAnswer(body: unknown): boolean {
  * changing request: the controller refused it, so nothing was changed.
  */
 export function refusedWrite(method: string, route: string, response: { readonly status: number; readonly body: unknown }, sent?: unknown): AxiError {
-  let reason = describeAwxBody(response.body, response.status);
   // The controller may echo the request, so values the caller sent are hidden as whole words of the reason.
+  let reason = describeAwxBody(response.body, response.status, sentValues(sent));
   // An empty reason adds nothing, so the message never ends in ": ".
   if (reason?.trim() === "") reason = undefined;
-  if (reason !== undefined) reason = hideCallerWords(reason, sentValues(sent));
   // Cut only after redaction, so a secret is never shortened past recognition, and never through a marker.
   if (reason !== undefined && reason.length > 300) {
     const marker = reason.lastIndexOf(REDACTION, 300);

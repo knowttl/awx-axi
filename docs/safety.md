@@ -94,15 +94,25 @@ Inside `extra_vars` each token-named value is cut out where it is written, also 
 Access tokens are stored like the tool's own token, so every form below is hidden too.
 Write previews keep hiding secrets with the switch on.
 A secret the caller sends, such as a password file or a secret-named field of a write body, is hidden as before, whatever the switch says and also in a hosted run: in success output, errors, logs and raw `api` answers, also in its URL-encoded and JSON-escaped forms.
-A boolean, null or number the caller sends is not treated as a secret, and a caller's secret never causes the `secrets` line.
+Outside a hosted run, a boolean, null or number the caller sends is not treated as a secret.
+A caller's secret never causes the `secrets` line.
 `user token-create` never prints the new token.
-A hosted run never prints the `secrets` line and hides these values as before.
+A hosted run never prints the `secrets` line.
+A hosted run that does not show secrets also hides every secret value version 0.2 hid.
+Text that version 0.2 hid only because it stood next to a secret, such as the host after URL credentials, can stay readable.
+There every name that contains a secret word hides its value whatever the type, described names such as `max_tokens`, `next_token` and `has_password` included, also in workflow node prompts, controller error messages and `extra_vars`.
+Numbers and booleans inside a hidden or sent secret are then hidden elsewhere in the output too.
 Resource data and logs can still contain sensitive operational content.
+A name hidden this way hides everything under it, and `extra_vars` text in it is read for its secrets too, so an echo of one elsewhere is hidden.
+Stored secrets and the secret parts of private key blocks, JWTs, `$encrypted$` values, `AccountKey=` and `sig=` values and URL credentials are all hidden together.
+Such a part is looked for by its keyword in the original text, and text hidden before it can only make it longer, so one more known secret never uncovers other text.
+A private key block ends at the first END line no other secret touches, or at the last END line when there is none, so text between two blocks can be hidden too.
 In text values, the tool's own credential, the caller's secrets and secrets the controller returns, when at least eight characters long, are masked wherever they occur, including inside longer words, also in their URL-encoded and JSON-escaped forms.
 The own credential is also masked in its RFC 3986 percent form, with `/` written as `\/` also together with JSON escapes, JSON-escaped with non-ASCII characters written as `\uXXXX`, and from eight bytes on in its base64 and base64url forms, with percent and `\u` escapes matched in any letter case.
 A short own credential is also found right after a `%` or a partial percent escape, and overlapping secrets are hidden together, so no part of either is left.
-A number is hidden only under a name that is itself a secret, and a boolean or null never is, so counts, limits and `has_` flags stay readable.
-A name that ends in one secret word, with a describing word directly before it and no secret word earlier, keeps the field readable, such as `has_password`, `max_tokens` or `next_token`.
+Outside a hosted run, or with secrets shown, a boolean or null under a secret name stays readable.
+A number under a secret name is hidden unless secrets are shown, in any naming style, such as `dbPassword`, `password2` or `API_KEY_2`, but stays readable when the name ends in a word for a count, limit, duration or object id, such as `token_count`, `min_password_length` or `token_id`.
+A name that ends in one secret word, with a describing word directly before it and no secret word earlier, keeps the field readable there, such as `has_password`, `max_tokens` or `next_token`.
 A cursor word such as `next`, `prev`, `page` or `sync` describes only `token`, so `prev_password`, `sync_secret` and compound names such as `next_token_secret` stay hidden.
 Shorter registered secrets are masked only at word boundaries to preserve ordinary prose, so they can remain visible inside longer words.
 CLI-owned protocol values and output markers are preserved.

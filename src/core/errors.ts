@@ -7,7 +7,7 @@
  */
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
-import { announceHidden, isSensitiveKey, redact, redactValue, registerAccessTokens, secretFieldValue, SECRETS_NOTICE } from "./redact.js";
+import { announceHidden, isSensitiveKey, redact, redactEcho, redactValue, registerAnswer, secretFieldValue, SECRETS_NOTICE } from "./redact.js";
 import type { ResponseDiagnostics } from "../response-diagnostics.js";
 
 /**
@@ -160,16 +160,18 @@ function defaultSummary(code: string, status: number): string {
 export function describeAwxBody(
   body: unknown,
   status = 400,
+  sent: readonly string[] = [],
 ): string | undefined {
   if (body === null || typeof body !== "object" || Array.isArray(body)) {
     return undefined;
   }
 
   const record = body as Record<string, unknown>;
-  registerAccessTokens(record);
+  // Some errors are raised before the answer is registered, so no field may echo a secret of another one.
+  registerAnswer(record, status);
   const detail = record.detail;
   if (typeof detail === "string") {
-    return redact(detail);
+    return redactEcho(detail, sent);
   }
 
   if (status !== 400) {
