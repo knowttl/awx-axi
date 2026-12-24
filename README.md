@@ -10,7 +10,7 @@ Inspect and run AWX automation from the shell, for agents and the humans running
 
 Raw AWX REST responses leave agents and the humans running them to guess routes, walk pagination and interpret controller errors.
 awx-axi resolves names, bounds TOON output and reports collection completeness so reads can be verified.
-Mutation previews and independent write gates make the next action explicit.
+Mutation previews and confirmations make the next action explicit, and the controller's own permissions decide what a token may change.
 Recovery hints help agents act without running an MCP server.
 
 <a id="requirements-and-compatibility"></a>
@@ -85,11 +85,14 @@ Dedicated domain mutations preview by default and require `--confirm` to execute
 `api post|put|patch|delete` send immediately.
 See the [raw API write policy](docs/safety.md#raw-api-writes) for flags and safeguards.
 [`command-effects.json`](command-effects.json) lists whether each command reads or writes, for hosts that grant reads and writes separately.
+With no setting, reads and writes are allowed as far as the controller's permissions go.
 Set `AWX_AXI_READ_ONLY=1` to block all controller writes, including raw API writes and token operations.
+Set `AWX_AXI_ALLOW_CONFIG_WRITES`, `AWX_AXI_ALLOW_DELETES`, `AWX_AXI_ALLOW_SECURITY_WRITES` or `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS` to `false` to refuse one kind of write, named or raw.
+Secrets the controller returns are hidden unless `showSecrets: true` or `AWX_AXI_SHOW_SECRETS=1` shows them. The tool's own token always stays hidden.
 `auth login` and `auth logout` act immediately and have no preview or confirmation switch.
 Credentials use environment references, private files or protected local state; never put secrets in command arguments or agent chat.
-Gates grant no AWX roles and there is no separate CLI resource allowlist; controller RBAC still applies.
-See the [write-gate matrix](docs/safety.md#write-gates), [required API permissions](docs/safety.md#permissions) and [credential handling](docs/credentials.md).
+These switches only restrict and grant no AWX roles, and there is no separate CLI resource allowlist, so controller RBAC decides.
+See the [write switch matrix](docs/safety.md#write-gates), [required API permissions](docs/safety.md#permissions) and [credential handling](docs/credentials.md).
 
 ## Configuration
 
@@ -110,8 +113,10 @@ Select a named profile with `--profile`; see [configuration](docs/configuration.
 | `AWX_AXI_API_BASE_PATH` | Override discovery and cached API path | `/api/v2/` before discovery |
 | `AWX_AXI_WRITE_LOG` | Write journal path | State directory's `writes.log` |
 | `AWX_AXI_READ_ONLY` | Block controller writes | `false` |
-| `AWX_AXI_ALLOW_CONFIG_WRITES`, `AWX_AXI_ALLOW_DELETES`, `AWX_AXI_ALLOW_SECURITY_WRITES` | Enable each gated write family | `false` |
-| `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS` | Allow launch-time password files | `false` |
+| `AWX_AXI_ALLOW_CONFIG_WRITES`, `AWX_AXI_ALLOW_DELETES`, `AWX_AXI_ALLOW_SECURITY_WRITES` | `false` refuses that write family, named and raw | Unset: allowed |
+| `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS` | `false` refuses launch-time password files | Unset: allowed |
+| `AWX_AXI_SHOW_SECRETS` | Show secrets the controller returns, winning over the profile's `showSecrets` | Unset: hidden |
+| `AWX_AXI_HOSTED` | Set by Artium, so absent switches above keep refusing as before | Unset |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | Absolute config/state roots on Linux/macOS | `~/.config`, `~/.local/state` |
 | `APPDATA`, `LOCALAPPDATA` | Absolute config/state roots on Windows | Home's `AppData\Roaming`, `AppData\Local` |
 | `AWX_AXI_HOME` | Locate legacy token for migration diagnostic only | `~/.awx-axi` |
@@ -119,7 +124,7 @@ Select a named profile with `--profile`; see [configuration](docs/configuration.
 | `CODEX_THREAD_ID`, `PI_SESSION_ID`, `OPENCODE`, `CLAUDECODE` | Detect host for skill-install hint | Unset; OpenCode/Claude require `1` |
 | `HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `OPENCODE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `ProgramFiles` | Host paths for skill detection and controller cache | [Path defaults](docs/agent-integration.md#skill-discovery) |
 
-Boolean settings accept `1`, `true`, `0` or `false`, case-insensitively.
+Boolean settings accept `1`, `true`, `0` or `false`, case-insensitively, and an empty value counts as unset.
 Environment-profile TLS and token settings do not override named profiles.
 
 <a id="toon-output-behavior"></a>
@@ -144,7 +149,7 @@ See [output behavior](docs/output.md) for budgets, continuation caveats and log 
 | --- | --- |
 | `PROFILE_REQUIRED` | Configure a profile or inject both `AWX_AXI_ORIGIN` and `AWX_AXI_TOKEN` |
 | `AUTH_REQUIRED` | Check the selected credential with `awx-axi auth status` |
-| `FORBIDDEN` | Check the account's AWX roles; local gates grant no permissions |
+| `FORBIDDEN` | Check the account's AWX roles, since local switches grant no permissions |
 | `INVALID_RESPONSE` | Inspect the [response diagnostics and recovery guidance](docs/output.md#errors-and-exits) |
 | `READ_ONLY_VIOLATION` | Keep reads, or unset read-only mode only when writes are intended |
 | Dashboard unavailable | Run `awx-axi doctor` for an explicit diagnostic and normal error exit |

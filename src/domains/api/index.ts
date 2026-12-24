@@ -6,7 +6,7 @@ import { detailOutput } from "../../core/output.js";
 import { parseJsonObject } from "../../core/mutations.js";
 import { PrivateFiles } from "../../core/private-file.js";
 import { isSensitiveKey, REDACTION, registerSecretValues } from "../../core/redact.js";
-import { booleanEnv } from "../../core/profiles.js";
+import { credentialPasswordsAllowed, credentialPasswordsHelp } from "../../core/launch-input.js";
 import { AxiError } from "axi-sdk-js";
 import { parse as parseYaml } from "yaml";
 import {
@@ -32,12 +32,12 @@ const BULK_LAUNCH_PATH = /(?:^|\/)bulk\/job_launch$/;
 const BULK_LAUNCH_WARNING =
   "POST bulk/job_launch/ starts every listed job at once inside one workflow job, which users without admin rights may not see in the AWX job list.";
 const WRITE_POLICY_HELP = [
-  "Writes send immediately without a preview, --confirm, configuration, deletion or security gates, or a journal entry.",
-  "AWX_AXI_READ_ONLY=1 refuses writes.",
+  "Writes send immediately without a preview, --confirm or a journal entry, and the controller's permissions decide them.",
+  "AWX_AXI_READ_ONLY=1 refuses writes. AWX_AXI_ALLOW_CONFIG_WRITES, AWX_AXI_ALLOW_DELETES or AWX_AXI_ALLOW_SECURITY_WRITES set to false refuses that kind of raw write, as for named commands.",
   BULK_LAUNCH_WARNING,
 ];
 const PASSWORD_POLICY_HELP =
-  "Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1.";
+  "Credential passwords for launch, ad hoc command creation, and relaunch of jobs or ad hoc commands require a private --body-file, and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=false refuses them.";
 
 const RESPONSE_SCHEMA = {
   label: "api_response",
@@ -115,15 +115,13 @@ function collectBodySecrets(value: unknown, secrets: string[]): void {
   }
 }
 
+/** The caller's own echoed input stays hidden, and the printed output's redaction handles what the controller returned. */
 function scrubResponse(value: unknown, secrets: readonly string[]): unknown {
   if (typeof value === "string") return secrets.includes(value) ? REDACTION : value;
   if ((typeof value === "number" || typeof value === "boolean") && secrets.includes(String(value))) return REDACTION;
   if (Array.isArray(value)) return value.map((entry) => scrubResponse(entry, secrets));
   if (value === null || typeof value !== "object") return value;
-  const credential = "credential_type" in value;
-  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [
-    key, isSensitiveKey(key) || (credential && key === "inputs") ? REDACTION : scrubResponse(entry, secrets),
-  ]));
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, scrubResponse(entry, secrets)]));
 }
 
 function responseOutput(method: string, path: string, response: AwxResponse, secrets: readonly string[] = []) {
@@ -154,8 +152,9 @@ function writePlan(method: HttpMutationMethod) {
     const launchBodies = body === undefined ? [] : bulkLaunch && Array.isArray(body.jobs) ? [body, ...body.jobs] : [body];
     if (startsRun && launchBodies.some((launch) => launch !== null && typeof launch === "object" &&
       Object.keys(launch).some((key) => LAUNCH_PASSWORD_FIELDS.has(key) || key.startsWith("vault_password.")))) {
-      if (!booleanEnv(input.context.env, "AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS")) {
-        throw new AxiError("credential passwords require a private body file and AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1", "LAUNCH_INPUT_REQUIRED");
+      if (!credentialPasswordsAllowed(input.context.env)) {
+        throw new AxiError("credential passwords are disabled in this session and nothing was sent", "LAUNCH_INPUT_REQUIRED",
+          [credentialPasswordsHelp(input.context.env, "--body-file <path>")]);
       }
     }
     const secrets: string[] = [];

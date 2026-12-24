@@ -56,14 +56,17 @@ Render by returning a value to the loop, and report errors by throwing an `AxiEr
 The project controller is read-only by standing order: read-only GETs only, and minting a token is a POST and therefore also forbidden.
 Never read, print or commit any value from the live smoke env file in the user config directory.
 `AwxTransport` guards every write with `assertWritable` and honors `AWX_AXI_READ_ONLY=1`.
-Dedicated mutations preview by default and use `--confirm` and their applicable configuration, deletion or security gate.
-The `passthrough` tier belongs exclusively to raw `api` writes and skips preview, `--confirm`, those three gates and the journal.
-The raw API domain refuses `bulk/job_launch/` and requires a private body file plus `AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1` for credential passwords on launch, ad hoc command creation, and relaunch of jobs or ad hoc commands.
-Keep the safety-gate contract by preserving the request kinds in `src/core/registry.ts` and `test/write-safety.test.ts`.
+Dedicated mutations preview by default and need `--confirm`, and with no setting the controller's permissions decide.
+The configuration, deletion, security and credential-password switches are optional restrictions: absent allows, `false` refuses, and a hosted run (`AWX_AXI_HOSTED=1`) keeps the earlier closed default.
+The `passthrough` tier belongs exclusively to raw `api` writes and skips preview, `--confirm` and the journal.
+Outside a hosted run `rawWriteTier` gives it the kind whose switch applies.
+The raw API domain requires a private body file for credential passwords on launch, ad hoc command creation, and relaunch of jobs or ad hoc commands.
+Keep the safety contract by preserving the request kinds in `src/core/registry.ts` and the tables in `test/write-safety.test.ts` and `test/access-contract.test.ts`.
 
 ### Output redaction
 
 All CLI output passes through the redaction choke point in `src/core/redact.ts`, and every secret must be registered with `registerSecret`.
+Secrets the controller returns follow the `showSecrets` switch, so route a new one through `redactValue` or `vendorSecret` so the notice and the switch apply.
 Never add a print path that bypasses it.
 The guard `scripts/check-output.mjs`, run by `npm run build`, rejects console use, process stdout and stderr writes in literal, bracket, aliased, imported and destructured spellings, unknown computed process keys, and aliased TOON encoders.
 Stream exceptions match per file by reference text and count rather than per operation, and process-module loads other than static imports are not tracked (see [issue #87](https://github.com/knowttl/awx-axi/issues/87)).
@@ -74,7 +77,7 @@ Stream exceptions match per file by reference text and count rather than per ope
 The approval domain in `src/domains/approval/index.ts` is the reference for the `defineDomain` shape, a resolve-then-read plan (`approval show <id|name>` via core `resolveId`), and a derived field built from a second read (`blocks` from the workflow's node list).
 A subcommand exports a `plan` generator (`src/core/registry.ts`) that yields request descriptions (`read`, `readPaged`, `readText`, `write`, `delay`) and is resumed with each result, so a later route may depend on an earlier response (`template launch <name>`).
 The domain executes nothing itself, and `runPlan` is the only place a request is issued.
-Write requests carry an optional `method` (`POST`, `PUT`, `PATCH` or `DELETE`) and a `safetyTag` selecting the environment-variable gate; `assertWritable` enforces it before any mutation reaches the wire.
+Write requests carry an optional `method` (`POST`, `PUT`, `PATCH` or `DELETE`) and a `safetyTag` selecting the optional environment-variable restriction, and `assertWritable` enforces it before any mutation reaches the wire.
 Routes are base-relative and carry no leading slash (`jobs/1839/`, not `/api/v2/jobs/1839/`), because `HttpTransport` joins `baseUrl` with `ControllerConfig.apiBasePath` once so `AWX_AXI_API_BASE_PATH` (design section 4.2) reaches every request.
 AWX's own `next` link is an absolute path and is followed as given.
 A subcommand declares its positional arity as `positionals` (a `PositionalSpec` of ordered argument `names` plus how many are `required`).

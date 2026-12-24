@@ -8,7 +8,7 @@
  */
 import { validationError } from "./errors.js";
 import type { PageBudget } from "./paginate.js";
-import { registerSensitiveValues } from "./redact.js";
+import { registerSensitiveValues, registerSentValues } from "./redact.js";
 import {
   assertNoSecretFlags,
   assertUsableArity,
@@ -255,7 +255,7 @@ export async function runPlan<T>(
     if (request.kind === "write" && runner.readCommand !== undefined) {
       throw new Error(`\`${runner.readCommand}\` is labelled read but declared a ${request.method ?? "POST"}; label it write`);
     }
-    if (request.kind === "write") registerSensitiveValues(request.body);
+    if (request.kind === "write") registerSentValues(request.body);
     let result: RequestResult;
     try {
       result = await execute(request, runner);

@@ -31,7 +31,7 @@ The old token file is never read or automatically imported because it has no con
 `auth logout` sends `DELETE tokens/<stored-id>/` using the stored PAT against its bound origin.
 After successful revocation or an upstream 404, the locked deletion removes the local entry only if its id, origin and token still match the revoked credential.
 A concurrent replacement is retained and reported in the success output.
-See [safety](safety.md#write-gates) for the required write gates.
+See [safety](safety.md#write-gates) for the optional write switches.
 See [contributing](../CONTRIBUTING.md) for the validation boundary and checks.
 
 ## Permission verification

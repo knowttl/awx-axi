@@ -26,6 +26,8 @@ const SUBCOMMANDS = ["hooks"];
 export interface SetupOptions {
   readonly homeDir?: string | undefined;
   readonly execPath?: string;
+  /** The SDK installer, replaceable so a test can make it fail. */
+  readonly install?: Parameters<typeof installHooksWithoutCodexConfig>[2];
 }
 
 export async function setupCommand(
@@ -59,7 +61,7 @@ export async function setupCommand(
     marker: "awx-axi",
     binaryNames: ["awx-axi"],
     shouldInstall: () => true,
-  }, undefined, true);
+  }, options.install, true);
   // Each agent installs independently; a write stopped early leaves later files unwritten.
   const unwritten = (path: string) => errors.some((message) => message.endsWith("Nothing was written"))
     || (errors.find((message) => message.startsWith("Not written: "))?.split(/, |: /).includes(path) ?? false);
@@ -88,13 +90,16 @@ export async function setupCommand(
     return { agent, status: failures.length ? "failed" : "installed", paths, failures };
   });
 
-  if (integrations.some((integration) => integration.status === "failed")) {
+  const failed = integrations.some((integration) => integration.status === "failed");
+  // Entries left by an earlier run can verify even when this run failed, so a reported failure is never dropped.
+  if (failed || errors.length > 0) {
     const partial = integrations.some((integration) => integration.status === "installed");
     throw new AwxAxiError(
-      partial ? "session-start hooks partially installed" : "session-start hook installation failed",
+      !failed ? "session-start hook installation failed, and earlier entries remain installed"
+        : partial ? "session-start hooks partially installed" : "session-start hook installation failed",
       "HOOK_INSTALL_FAILED",
       [...errors.filter((message) => message.startsWith("axi-sdk-js ")), "Repair the affected paths, then run `awx-axi setup hooks` again"],
-      { setup: { hooks: partial ? "partial failure" : "failed", integrations } },
+      { setup: { hooks: partial && failed ? "partial failure" : "failed", integrations } },
     );
   }
 

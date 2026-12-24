@@ -28,7 +28,7 @@ usage: awx-axi auth login|status|logout [--config <path>] [--profile <name>]
 Global non-secret overrides: --origin <origin>, --verify-ssl <true|false>.
 HTTPS is the default; HTTP requires profile allowHttp: true or AWX_AXI_ALLOW_HTTP=1 for the env profile.
 Secrets come from environment variables or SecretRefs, never arguments.
-Logout respects read-only, delete and security gates; set AWX_AXI_ALLOW_DELETES=1 and AWX_AXI_ALLOW_SECURITY_WRITES=1 to revoke.
+Logout respects AWX_AXI_READ_ONLY=1, and AWX_AXI_ALLOW_DELETES=false or AWX_AXI_ALLOW_SECURITY_WRITES=false refuses it.
 
 examples:
   awx-axi auth login --profile production

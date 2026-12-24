@@ -6,12 +6,12 @@
  */
 import { AxiError } from "axi-sdk-js";
 
-import { AwxAxiError, errorForResponse, networkError } from "./errors.js";
+import { AwxAxiError, describeAwxBody, errorForResponse, networkError } from "./errors.js";
 import { ResponseDiagnostics } from "../response-diagnostics.js";
 import { walkPages, type PageBudget } from "./paginate.js";
 import { booleanEnv, writeLogPath } from "./profiles.js";
 import { PrivateFiles } from "./private-file.js";
-import { redact } from "./redact.js";
+import { hideCallerWords, isSensitiveKey, redact, REDACTION } from "./redact.js";
 import { createTlsFetch } from "./tls-fetch.js";
 
 /** Query parameters for a read. Values are serialized by the implementation. */
@@ -89,70 +89,134 @@ export function isReadOnly(env: Record<string, string | undefined>): boolean {
   return booleanEnv(env, "AWX_AXI_READ_ONLY");
 }
 
+/** True when Artium hosts this run. It then decides access, so absent switches keep the earlier closed defaults. */
+export function isHosted(env: Record<string, string | undefined>): boolean {
+  return booleanEnv(env, "AWX_AXI_HOSTED");
+}
+
+/** A switch that only narrows writes: absent allows its kind, an explicit false refuses it. */
+export function writeKindAllowed(env: Record<string, string | undefined>, name: string): boolean {
+  return booleanEnv(env, name, !isHosted(env));
+}
+
+const SECURITY_SEGMENT = /^(?:credentials|credential_types|credential_input_sources|users|teams|roles|tokens|personal_tokens|authorized_tokens|applications|admins|galaxy_credentials|settings|role_definitions|role_user_assignments|role_team_assignments)$/i;
+const OPERATIONAL_END = /(?:^|\/)(?:launch|relaunch|update|update_inventory_sources|cancel|approve|deny|test|ad_hoc_commands|job_launch)$/;
+
+function holdsSensitiveKey(value: unknown, depth = 0): boolean {
+  if (value === null || typeof value !== "object" || depth > 32) return false;
+  return Object.entries(value).some(([key, entry]) => isSensitiveKey(key) || /^inputs$/i.test(key) || holdsSensitiveKey(entry, depth + 1));
+}
+
+/** The kind of a raw `api` write, so its switch applies as it does to the named command. */
+export function rawWriteTier(method: string, route: string, body?: unknown): Exclude<RiskTier, "passthrough"> {
+  let path = route;
+  try { path = decodeURIComponent(route); } catch { /* the encoded form still names its segments */ }
+  // A format suffix or trailing dot, comma or space must not hide a security segment.
+  const segments = path.toLowerCase().split(/[?#]/, 1)[0]!.split("/").map((segment) => segment.trim().replace(/(?:\.json|[.,\s])+$/, "")).filter(Boolean);
+  const security = segments.some((segment) => SECURITY_SEGMENT.test(segment)) || holdsSensitiveKey(body);
+  if (method === "DELETE") return segments.includes("tokens") || segments.includes("personal_tokens") ? "security" : "delete";
+  if (security) return "security";
+  return method === "POST" && OPERATIONAL_END.test(segments.join("/")) ? "operational" : "config";
+}
+
+const WRITE_SWITCHES = {
+  config: { name: "AWX_AXI_ALLOW_CONFIG_WRITES", label: "configuration writes", code: "CONFIG_WRITES_DISABLED" },
+  delete: { name: "AWX_AXI_ALLOW_DELETES", label: "delete operations", code: "DELETE_WRITES_DISABLED" },
+  security: { name: "AWX_AXI_ALLOW_SECURITY_WRITES", label: "security writes", code: "SECURITY_WRITES_DISABLED" },
+} as const;
+
 /**
  * The safety boundary, in one place below every domain and every command.
  *
  * It throws before anything is issued, which is the whole guarantee: a promise
- * in a document is not an enforcement mechanism.
+ * in a document is not an enforcement mechanism. The controller's own
+ * permissions decide the rest.
  */
 export function assertWritable(
   envOrReadOnly: boolean | Record<string, string | undefined>,
   method: string,
   route: string,
   tag?: RiskTier,
+  body?: unknown,
 ): void {
-  if (typeof envOrReadOnly === "boolean") {
-    if (envOrReadOnly) {
-      throw new AxiError(
-        `refused ${method} ${route}: this session is read-only and nothing was sent`,
-        "READ_ONLY_VIOLATION",
-        ["Unset AWX_AXI_READ_ONLY to allow writes against this controller"],
-      );
-    }
-    return;
-  }
-
-  const env = envOrReadOnly;
-
-  if (isReadOnly(env)) {
+  const readOnly = typeof envOrReadOnly === "boolean" ? envOrReadOnly : isReadOnly(envOrReadOnly);
+  if (readOnly) {
     throw new AxiError(
       `refused ${method} ${route}: this session is read-only and nothing was sent`,
       "READ_ONLY_VIOLATION",
       ["Unset AWX_AXI_READ_ONLY to allow writes against this controller"],
     );
   }
+  if (typeof envOrReadOnly === "boolean") return;
 
+  const env = envOrReadOnly;
+  // Hosted raw writes keep their earlier behaviour: Artium grants them separately.
+  if (tag === "passthrough" && isHosted(env)) return;
   const effectiveTag: RiskTier =
+    tag === "passthrough" ? rawWriteTier(method, route, body) :
     tag ??
     (method === "DELETE"
       ? "delete"
       : method === "PUT" || method === "PATCH"
         ? "config"
         : "operational");
+  if (effectiveTag === "operational") return;
 
-  if (effectiveTag === "config" && !booleanEnv(env, "AWX_AXI_ALLOW_CONFIG_WRITES")) {
+  const gate = WRITE_SWITCHES[effectiveTag];
+  if (!writeKindAllowed(env, gate.name)) {
     throw new AxiError(
-      `refused ${method} ${route}: configuration writes are disabled in this session`,
-      "CONFIG_WRITES_DISABLED",
-      ["Set AWX_AXI_ALLOW_CONFIG_WRITES=1 to allow configuration writes"],
+      `refused ${method} ${route}: ${gate.label} are disabled in this session and nothing was sent`,
+      gate.code,
+      [env[gate.name] === undefined ? `Set ${gate.name}=1 to allow ${gate.label}` : `Unset ${gate.name} or set it to 1 to allow ${gate.label}`],
     );
   }
+}
 
-  if (effectiveTag === "delete" && !booleanEnv(env, "AWX_AXI_ALLOW_DELETES")) {
-    throw new AxiError(
-      `refused ${method} ${route}: delete operations are disabled in this session`,
-      "DELETE_WRITES_DISABLED",
-      ["Set AWX_AXI_ALLOW_DELETES=1 to allow delete operations"],
-    );
+function sentValues(value: unknown, depth = 0, out: string[] = []): string[] {
+  if (typeof value === "string") {
+    if (value.length >= 4) out.push(value);
+    if (/^\s*[[{]/.test(value) && depth < 8) {
+      try { sentValues(JSON.parse(value) as unknown, depth + 1, out); } catch { /* not JSON: the whole value is already listed */ }
+    }
+  } else if (value !== null && typeof value === "object" && depth < 32) {
+    for (const entry of Object.values(value)) sentValues(entry, depth + 1, out);
   }
+  return out;
+}
 
-  if (effectiveTag === "security" && !booleanEnv(env, "AWX_AXI_ALLOW_SECURITY_WRITES")) {
-    throw new AxiError(
-      `refused ${method} ${route}: security writes are disabled in this session`,
-      "SECURITY_WRITES_DISABLED",
-      ["Set AWX_AXI_ALLOW_SECURITY_WRITES=1 to allow security writes"],
-    );
+/** A 5xx answer to a write may come after the change was applied, so its outcome is unknown. */
+export function unknownOutcome(method: string, route: string, status: number): AxiError {
+  return new AxiError(
+    `the controller answered ${method} ${route} with HTTP ${status}, so whether the write changed anything is unknown`,
+    status === 500 ? "SERVER_ERROR" : "SERVER_BUSY",
+    ["Read the object to see whether the write took effect before retrying it"],
+  );
+}
+
+/** Only the controller's own JSON answer proves a refusal. A proxy page or plain text keeps the usual check-the-result error. */
+export function controllerAnswer(body: unknown): boolean {
+  return body !== null && typeof body === "object" && !Array.isArray(body);
+}
+
+/**
+ * A definite 401 or 403 in the controller's own JSON to a command's first
+ * changing request: the controller refused it, so nothing was changed.
+ */
+export function refusedWrite(method: string, route: string, response: { readonly status: number; readonly body: unknown }, sent?: unknown): AxiError {
+  let reason = describeAwxBody(response.body, response.status);
+  // The controller may echo the request, so values the caller sent are hidden as whole words of the reason.
+  if (reason !== undefined) reason = hideCallerWords(reason, sentValues(sent));
+  // Cut only after redaction, so a secret is never shortened past recognition, and never through a marker.
+  if (reason !== undefined && reason.length > 300) {
+    const marker = reason.lastIndexOf(REDACTION, 300);
+    reason = `${reason.slice(0, marker >= 0 && marker + REDACTION.length > 300 ? marker : 300)}...`;
   }
+  const code = response.status === 401 ? "AUTH_REQUIRED" : "FORBIDDEN";
+  return new AxiError(
+    `the controller refused ${method} ${route} with HTTP ${response.status} and nothing was changed${reason === undefined ? "" : `: ${reason}`}`,
+    code,
+    [code === "AUTH_REQUIRED" ? "Run `awx-axi auth login` to store a token" : "Run `awx-axi auth status` to see which account is in use, since the controller's permissions decide this write"],
+  );
 }
 
 /**
@@ -254,6 +318,9 @@ export interface HttpTransportOptions {
   readonly diagnostics?: ResponseDiagnostics;
 }
 
+/** Errors raised before a write was handed to the network. */
+const notSent = new WeakSet<object>();
+
 /** The production transport uses a scoped Node HTTP or HTTPS agent. */
 export class HttpTransport implements AwxTransport {
   readonly #options: HttpTransportOptions;
@@ -267,6 +334,8 @@ export class HttpTransport implements AwxTransport {
    * keeps multi-page walking correct (§4.3 case 1).
    */
   readonly #apiRoot: URL;
+  /** Set once a changing request may have reached the controller. */
+  #changed = false;
 
   constructor(options: HttpTransportOptions) {
     this.#options = options;
@@ -314,9 +383,23 @@ export class HttpTransport implements AwxTransport {
     return this.#mutate("DELETE", route, undefined, tag);
   }
 
-  #mutate(method: string, route: string, body: unknown, tag?: RiskTier): Promise<AwxResponse> {
-    assertWritable(this.#options.env ?? this.#options.readOnly, method, route, tag);
-    return this.#sendResponse(method, route, {}, body, false, this.#options.signal, tag !== "passthrough");
+  async #mutate(method: string, route: string, body: unknown, tag?: RiskTier): Promise<AwxResponse> {
+    assertWritable(this.#options.env ?? this.#options.readOnly, method, route, tag, body);
+    const earlier = this.#changed;
+    this.#changed = true;
+    let response: AwxResponse;
+    try {
+      response = await this.#sendResponse(method, route, {}, body, false, this.#options.signal, tag !== "passthrough");
+    } catch (error) {
+      if (notSent.has(error as object)) this.#changed = earlier;
+      throw error;
+    }
+    if (!earlier && (response.status === 401 || response.status === 403) && controllerAnswer(response.body)) {
+      this.#changed = false;
+      throw refusedWrite(method, route, response, body);
+    }
+    if (response.status >= 500) throw unknownOutcome(method, route, response.status);
+    return response;
   }
 
   async getPaged(
@@ -363,33 +446,38 @@ export class HttpTransport implements AwxTransport {
     signal: AbortSignal | undefined,
     journaled: boolean,
   ): Promise<AwxResponse> {
-    this.#options.signal?.throwIfAborted();
-    const url = new URL(route, this.#apiRoot);
-    if (url.origin !== new URL(this.#options.baseUrl).origin || url.username || url.password) {
-      throw new AxiError("refused to send credentials outside the configured origin", "CONFIG_INVALID");
-    }
-    for (const [key, value] of Object.entries(query)) {
-      if (Array.isArray(value)) {
-        for (const item of value) url.searchParams.append(key, item);
-      } else url.searchParams.set(key, String(value));
-    }
-
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (this.#options.authorization !== undefined) {
-      headers.Authorization = this.#options.authorization;
-    }
-    if (body !== undefined) {
-      headers["Content-Type"] = "application/json";
-    }
-
     const journal = journaled && this.#options.env !== undefined
       ? { files: new PrivateFiles(), path: writeLogPath(this.#options.env) } : undefined;
-    if (journal) journal.files.withLock(journal.path, () => {
-      journal.files.write(journal.path, journal.files.read(journal.path, true) ?? "");
-    });
-
+    // The one recorded fact behind a write outcome: whether the request was handed to the network.
+    let handed = false;
     let response: Response;
+    let host = "";
     try {
+      this.#options.signal?.throwIfAborted();
+      const url = new URL(route, this.#apiRoot);
+      host = url.host;
+      if (url.origin !== new URL(this.#options.baseUrl).origin || url.username || url.password) {
+        throw new AxiError("refused to send credentials outside the configured origin", "CONFIG_INVALID");
+      }
+      for (const [key, value] of Object.entries(query)) {
+        if (Array.isArray(value)) {
+          for (const item of value) url.searchParams.append(key, item);
+        } else url.searchParams.set(key, String(value));
+      }
+
+      const headers: Record<string, string> = { Accept: "application/json" };
+      if (this.#options.authorization !== undefined) {
+        headers.Authorization = this.#options.authorization;
+      }
+      if (body !== undefined) {
+        headers["Content-Type"] = "application/json";
+      }
+
+      if (journal) journal.files.withLock(journal.path, () => {
+        journal.files.write(journal.path, journal.files.read(journal.path, true) ?? "");
+      });
+
+      handed = true;
       response = await this.#fetch(url.toString(), {
         method,
         headers,
@@ -397,7 +485,19 @@ export class HttpTransport implements AwxTransport {
         ...(signal === undefined ? {} : { signal }),
       });
     } catch (cause) {
-      throw networkError(cause, url.host);
+      if (handed || method === "GET") throw handed ? networkError(cause, host) : cause;
+      if (journal) {
+        try {
+          journal.files.withLock(journal.path, () => {
+            const previous = journal.files.read(journal.path, true) ?? "";
+            journal.files.write(journal.path, `${previous}${JSON.stringify({ at: new Date().toISOString(), method, sent: false })}\n`);
+          });
+        } catch { /* The refusal below is reported either way. */ }
+      }
+      const message = cause instanceof Error ? cause.message : String(cause);
+      const error = new AxiError(`${method} ${route} was not sent and nothing was changed: ${message}`, cause instanceof AxiError ? cause.code : "NOT_SENT");
+      notSent.add(error);
+      throw error;
     }
 
     if (journal) {
@@ -471,6 +571,7 @@ export class RecordedTransport implements AwxTransport {
   readonly #script: RecordedExchange[];
   readonly #readOnly: boolean;
   readonly #env: Record<string, string | undefined> | undefined;
+  #changed = false;
 
   constructor(
     script: readonly RecordedExchange[],
@@ -491,23 +592,32 @@ export class RecordedTransport implements AwxTransport {
   }
 
   async post(route: string, body?: unknown, tag?: RiskTier): Promise<AwxResponse> {
-    assertWritable(this.#getEnv(), "POST", route, tag);
-    return this.#next("POST", route, {}, body, tag);
+    return this.#mutate("POST", route, body, tag);
   }
 
   async put(route: string, body?: unknown, tag?: RiskTier): Promise<AwxResponse> {
-    assertWritable(this.#getEnv(), "PUT", route, tag);
-    return this.#next("PUT", route, {}, body, tag);
+    return this.#mutate("PUT", route, body, tag);
   }
 
   async patch(route: string, body?: unknown, tag?: RiskTier): Promise<AwxResponse> {
-    assertWritable(this.#getEnv(), "PATCH", route, tag);
-    return this.#next("PATCH", route, {}, body, tag);
+    return this.#mutate("PATCH", route, body, tag);
   }
 
   async delete(route: string, tag?: RiskTier): Promise<AwxResponse> {
-    assertWritable(this.#getEnv(), "DELETE", route, tag);
-    return this.#next("DELETE", route, {}, undefined, tag);
+    return this.#mutate("DELETE", route, undefined, tag);
+  }
+
+  async #mutate(method: "POST" | "PUT" | "PATCH" | "DELETE", route: string, body: unknown, tag?: RiskTier): Promise<AwxResponse> {
+    assertWritable(this.#getEnv(), method, route, tag, body);
+    const earlier = this.#changed;
+    this.#changed = true;
+    const response = await this.#next(method, route, {}, body, tag);
+    if (!earlier && (response.status === 401 || response.status === 403) && controllerAnswer(response.body)) {
+      this.#changed = false;
+      throw refusedWrite(method, route, response, body);
+    }
+    if (response.status >= 500) throw unknownOutcome(method, route, response.status);
+    return response;
   }
 
   async getPaged(

@@ -2,7 +2,7 @@
  * The `user` domain: list, show, create, edit, and delete AWX users.
  */
 import { readFileSync, statSync } from "node:fs";
-import { registerSecret } from "../../core/redact.js";
+import { registerCallerSecret } from "../../core/redact.js";
 
 import { AwxAxiError, errorForResponse, validationError } from "../../core/errors.js";
 import { pageBudget, PAGINATION_FLAGS, PAGINATION_HELP } from "../../core/paginate.js";
@@ -227,7 +227,7 @@ function readSecretContent(filePath: string): string {
 function parseUserPassword(input: SubcommandInput): string | undefined {
   if (typeof input.flags["password-file"] === "string") {
     const password = readSecretContent(input.flags["password-file"]).trim();
-    registerSecret(password);
+    registerCallerSecret(password);
     return password;
   }
   return undefined;

@@ -7,7 +7,7 @@
  */
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
-import { isSensitiveKey, redact, redactValue, REDACTION } from "./redact.js";
+import { hideCallerWords, isSensitiveKey, redact, redactValue, SECRETS_NOTICE, vendorSecret, vendorSecretsHidden } from "./redact.js";
 import type { ResponseDiagnostics } from "../response-diagnostics.js";
 
 /**
@@ -51,7 +51,8 @@ export function formatError(error: unknown, diagnostics?: ResponseDiagnostics): 
     const details =
       error instanceof AwxAxiError ? error.details : ({} as const);
     const output: Record<string, unknown> = {
-      error: error.message,
+      // The vendor may echo what the caller sent in its error, so the caller's secrets are hidden as whole words.
+      error: hideCallerWords(error.message),
       code: error.code,
       ...details,
       ...diagnostics?.forError(error),
@@ -59,8 +60,9 @@ export function formatError(error: unknown, diagnostics?: ResponseDiagnostics): 
     if (error.suggestions.length > 0) {
       output.help = error.suggestions;
     }
+    const redacted = redactValue(output) as Record<string, unknown>;
     return {
-      output: `${encode({ ...(redactValue(output) as Record<string, unknown>), code: error.code })}\n`,
+      output: `${encode({ ...redacted, code: error.code, ...(vendorSecretsHidden() ? { secrets: SECRETS_NOTICE } : {}) })}\n`,
       exitCode: USAGE_ERROR_CODES.includes(error.code) ? 2 : 1,
     };
   }
@@ -184,7 +186,9 @@ export function describeAwxBody(
     if (messages.length === 0) {
       continue;
     }
-    const safe = isSensitiveKey(field) ? REDACTION : messages.map(redact).join("; ");
+    const safe = isSensitiveKey(field)
+      ? vendorSecret(messages, (shown) => (shown as string[]).map(redact).join("; ")) as string
+      : messages.map(redact).join("; ");
     parts.push(
       field === "__all__"
         ? safe

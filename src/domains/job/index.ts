@@ -7,11 +7,10 @@
  * relaunch, and watch.
  */
 import { AxiError } from "axi-sdk-js";
-import { booleanEnv } from "../../core/profiles.js";
 import { pageBudget, PAGINATION_FLAGS, PAGINATION_HELP } from "../../core/paginate.js";
 
 import { AwxAxiError, errorForResponse, validationError } from "../../core/errors.js";
-import { parseExtraVars, readPasswordsFile } from "../../core/launch-input.js";
+import { credentialPasswordsAllowed, credentialPasswordsHelp, parseExtraVars, readPasswordsFile } from "../../core/launch-input.js";
 import {
   detailOutput,
   listOutput,
@@ -580,7 +579,7 @@ function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
   let credentialPasswords: Record<string, unknown> | undefined;
 
   if (Array.isArray(passwordsNeeded) && passwordsNeeded.length > 0) {
-    const allowPasswords = booleanEnv(input.context.env, "AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS");
+    const allowPasswords = credentialPasswordsAllowed(input.context.env);
     const passFile = typeof input.flags["credential-passwords-file"] === "string"
       ? input.flags["credential-passwords-file"]
       : undefined;
@@ -590,7 +589,7 @@ function* launchPlan(input: SubcommandInput): Plan<DomainResult> {
         `template ${id} requires credential passwords at launch (${passwordsNeeded.join(", ")})`,
         "LAUNCH_INPUT_REQUIRED",
         [
-          "Set AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS=1 and provide --credential-passwords-file <path>",
+          credentialPasswordsHelp(input.context.env, "--credential-passwords-file <path>"),
         ],
       );
     }

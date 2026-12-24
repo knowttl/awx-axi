@@ -382,8 +382,13 @@ describe("credential profiles", () => {
     expect(validateRef({ file: "C:\\private\\pat" }, "win32")).toEqual({ file: "C:\\private\\pat" });
   });
 
-  it.each(["yes", "TRUEE", "", "2"])("rejects invalid boolean %s", (value) => {
+  it.each(["yes", "TRUEE", "2"])("rejects invalid boolean %s", (value) => {
     expect(() => booleanEnv({ AWX_AXI_READ_ONLY: value }, "AWX_AXI_READ_ONLY")).toThrow(expect.objectContaining({ code: "CONFIG_INVALID" }));
+  });
+
+  it("treats an empty boolean as unset", () => {
+    expect(booleanEnv({ AWX_AXI_READ_ONLY: "" }, "AWX_AXI_READ_ONLY")).toBe(false);
+    expect(booleanEnv({ AWX_AXI_VERIFY_SSL: "" }, "AWX_AXI_VERIFY_SSL", true)).toBe(true);
   });
 
   it("keeps insecure TLS scoped to the transport", () => {
@@ -448,31 +453,28 @@ describe("authentication through the CLI", () => {
     [["notification-template", "create", "example", "--organization", "2", "--notification-type", "webhook"], "configuration-file", secretInputs, [], 2],
     [["notification-template", "edit", "3"], "config-file", secretInputs, [], 2],
     [["notification-template", "edit", "3"], "messages-file", secretInputs, [], 2],
-  ] as const)("redacts command secrets echoed in errors for %j", async (argv, flag, content, preflight, exitCode) => {
+  ] as const)("hides command secrets echoed as whole words in errors for %j", async (argv, flag, content, preflight, exitCode) => {
     const env: Env = { ...environment(), AWX_AXI_ALLOW_SECURITY_WRITES: "1", AWX_AXI_ALLOW_CREDENTIAL_PASSWORDS: "true" };
     const path = join(env.XDG_STATE_HOME!, "input");
     files.write(path, content);
     const run = await runCli([...argv, `--${flag}`, path, "--confirm"], {
-      env, script: [...preflight, { status: 400, body: { detail: `denied ${commandSecret} ${JSON.stringify(commandSecret)} ${encodeURIComponent(commandSecret)}` } }],
+      env, script: [...preflight, { status: 400, body: { detail: `denied ${commandSecret} end` } }],
     });
     expect(run.exitCode).toBe(exitCode);
-    expect(run.stdout).toContain("denied");
-    expect(run.stdout).toContain("***");
-    expect(run.stdout).not.toContain(commandSecret);
+    expect(run.stdout).toContain("denied *** end");
     expect(run.stdout).not.toContain(JSON.stringify(commandSecret).slice(1, -1));
-    expect(run.stdout).not.toContain(encodeURIComponent(commandSecret));
   });
 
-  it("redacts a user password echoed in successful output", async () => {
+  it("hides a user password the controller returns as a whole value and leaves other text as written", async () => {
     const env: Env = { ...environment(), AWX_AXI_ALLOW_SECURITY_WRITES: "1" };
     const path = join(env.XDG_STATE_HOME!, "password");
     files.write(path, commandSecret);
     const run = await runCli(["user", "edit", "3", "--password-file", path, "--confirm"], {
-      env, script: [{ status: 200, body: { username: `echo ${commandSecret}` } }],
+      env, script: [{ status: 200, body: { username: commandSecret, first_name: "echo-synthetic" } }],
     });
     expect(run.exitCode).toBe(0);
-    expect(run.stdout).toContain("echo ***");
-    expect(run.stdout).not.toContain(commandSecret);
+    expect(run.stdout).toContain("username: ***");
+    expect(run.stdout).not.toContain(JSON.stringify(commandSecret).slice(1, -1));
     expect(run.transport.requests[0]?.body).toMatchObject({ password: commandSecret });
   });
 
@@ -557,7 +559,7 @@ describe("authentication through the CLI", () => {
       env, script: [{ status: 200, body: { passwords_needed_to_start: ["ssh_password"] } }],
     });
     expect(run.stdout).toContain("CONFIG_INVALID");
-    expect(run.transport.requests).toHaveLength(1);
+    expect(run.transport.requests).toHaveLength(0);
   });
 
   it.each([

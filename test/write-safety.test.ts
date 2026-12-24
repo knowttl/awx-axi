@@ -166,52 +166,69 @@ describe("transport safety gates (assertWritable)", () => {
     expect(() => assertWritable(env, "DELETE", "templates/1/", "delete")).toThrowError(AxiError);
   });
 
-  it("refuses config writes when AWX_AXI_ALLOW_CONFIG_WRITES is not '1'", () => {
-    const env = {};
+  const kinds = [
+    ["AWX_AXI_ALLOW_CONFIG_WRITES", "PUT", "templates/1/", "config", "CONFIG_WRITES_DISABLED"],
+    ["AWX_AXI_ALLOW_DELETES", "DELETE", "templates/1/", "delete", "DELETE_WRITES_DISABLED"],
+    ["AWX_AXI_ALLOW_SECURITY_WRITES", "POST", "users/1/credentials/", "security", "SECURITY_WRITES_DISABLED"],
+  ] as const;
 
-    expect(() => assertWritable(env, "PUT", "templates/1/", "config")).toThrowError(AxiError);
-    try {
-      assertWritable(env, "PUT", "templates/1/", "config");
-    } catch (err) {
-      const axiErr = err as AxiError;
-      expect(axiErr.code).toBe("CONFIG_WRITES_DISABLED");
-      expect(axiErr.message).toContain("configuration writes are disabled");
-    }
-
-    // Explicitly allowed
-    expect(() => assertWritable({ AWX_AXI_ALLOW_CONFIG_WRITES: "1" }, "PUT", "templates/1/", "config")).not.toThrow();
+  it.each(["users.json/1/", "USERS/1/", "users./1/", "users%2C/1/", "users%20/1/", "credentials.json", "users/1/credentials./"])("classifies the raw route %s as a security write", (route) => {
+    expect(() => assertWritable({ AWX_AXI_ALLOW_SECURITY_WRITES: "false" }, "POST", route, "passthrough")).toThrowError(expect.objectContaining({ code: "SECURITY_WRITES_DISABLED" }));
+    expect(() => assertWritable({ AWX_AXI_ALLOW_SECURITY_WRITES: "false" }, "POST", "job_templates.json/1/", "passthrough")).not.toThrow();
   });
 
-  it("refuses delete operations when AWX_AXI_ALLOW_DELETES is not '1'", () => {
-    const env = {};
-
-    expect(() => assertWritable(env, "DELETE", "templates/1/", "delete")).toThrowError(AxiError);
-    try {
-      assertWritable(env, "DELETE", "templates/1/", "delete");
-    } catch (err) {
-      const axiErr = err as AxiError;
-      expect(axiErr.code).toBe("DELETE_WRITES_DISABLED");
-      expect(axiErr.message).toContain("delete operations are disabled");
+  it.each(kinds)("allows %s writes when the switch is absent, 1 or true", (name, method, route, tag) => {
+    for (const env of [{}, { [name]: "1" }, { [name]: "true" }]) {
+      expect(() => assertWritable(env, method, route, tag)).not.toThrow();
     }
-
-    // Explicitly allowed
-    expect(() => assertWritable({ AWX_AXI_ALLOW_DELETES: "1" }, "DELETE", "templates/1/", "delete")).not.toThrow();
   });
 
-  it("refuses security writes when AWX_AXI_ALLOW_SECURITY_WRITES is not '1'", () => {
-    const env = {};
-
-    expect(() => assertWritable(env, "POST", "users/1/credentials/", "security")).toThrowError(AxiError);
-    try {
-      assertWritable(env, "POST", "users/1/credentials/", "security");
-    } catch (err) {
-      const axiErr = err as AxiError;
-      expect(axiErr.code).toBe("SECURITY_WRITES_DISABLED");
-      expect(axiErr.message).toContain("security writes are disabled");
+  it.each(kinds)("refuses before sending when %s is explicitly false", (name, method, route, tag, code) => {
+    for (const value of ["0", "false"]) {
+      try {
+        assertWritable({ [name]: value }, method, route, tag);
+        expect.unreachable();
+      } catch (err) {
+        expect((err as AxiError).code).toBe(code);
+        expect((err as AxiError).message).toContain("nothing was sent");
+        expect((err as AxiError).suggestions).toEqual([expect.stringContaining(`Unset ${name} or set it to 1`)]);
+      }
     }
+  });
 
-    // Explicitly allowed
-    expect(() => assertWritable({ AWX_AXI_ALLOW_SECURITY_WRITES: "1" }, "POST", "users/1/credentials/", "security")).not.toThrow();
+  it.each(kinds)("a hosted run without %s keeps refusing that kind, as before", (name, method, route, tag, code) => {
+    expect(() => assertWritable({ AWX_AXI_HOSTED: "1" }, method, route, tag)).toThrowError(expect.objectContaining({ code, suggestions: [`Set ${name}=1 to allow ${{ config: "configuration writes", delete: "delete operations", security: "security writes" }[tag]}`] }));
+    expect(() => assertWritable({ AWX_AXI_HOSTED: "1", [name]: "1" }, method, route, tag)).not.toThrow();
+  });
+
+  it("AWX_AXI_READ_ONLY=1 wins over every allowing switch", () => {
+    const env = { AWX_AXI_READ_ONLY: "1", AWX_AXI_ALLOW_CONFIG_WRITES: "1", AWX_AXI_ALLOW_DELETES: "1", AWX_AXI_ALLOW_SECURITY_WRITES: "1" };
+    for (const [, method, route, tag] of kinds) {
+      expect(() => assertWritable(env, method, route, tag)).toThrowError(expect.objectContaining({ code: "READ_ONLY_VIOLATION" }));
+      expect(() => assertWritable(env, method, route, "passthrough")).toThrowError(expect.objectContaining({ code: "READ_ONLY_VIOLATION" }));
+    }
+  });
+
+  it.each([
+    ["PATCH", "job_templates/7/", undefined, "AWX_AXI_ALLOW_CONFIG_WRITES"],
+    ["POST", "job_templates/", undefined, "AWX_AXI_ALLOW_CONFIG_WRITES"],
+    ["DELETE", "hosts/7/", undefined, "AWX_AXI_ALLOW_DELETES"],
+    ["DELETE", "tokens/9/", undefined, "AWX_AXI_ALLOW_SECURITY_WRITES"],
+    ["POST", "users/3/roles/", undefined, "AWX_AXI_ALLOW_SECURITY_WRITES"],
+    ["PATCH", "credentials/5/", undefined, "AWX_AXI_ALLOW_SECURITY_WRITES"],
+    ["PATCH", "notification_templates/4/", { notification_configuration: { password: "x" } }, "AWX_AXI_ALLOW_SECURITY_WRITES"],
+  ] as const)("a raw %s %s obeys %s like the named command", (method, route, body, name) => {
+    expect(() => assertWritable({}, method, route, "passthrough", body)).not.toThrow();
+    expect(() => assertWritable({ [name]: "0" }, method, route, "passthrough", body)).toThrowError(AxiError);
+    // A hosted raw write keeps its earlier behaviour: Artium grants it, these switches do not apply.
+    expect(() => assertWritable({ AWX_AXI_HOSTED: "1", [name]: "0" }, method, route, "passthrough", body)).not.toThrow();
+  });
+
+  it("a raw launch is operational and needs no narrowing switch", () => {
+    const env = { AWX_AXI_ALLOW_CONFIG_WRITES: "0", AWX_AXI_ALLOW_DELETES: "0", AWX_AXI_ALLOW_SECURITY_WRITES: "0" };
+    for (const route of ["job_templates/7/launch/", "jobs/9/cancel/", "projects/2/update/", "bulk/job_launch/", "ad_hoc_commands/"]) {
+      expect(() => assertWritable(env, "POST", route, "passthrough")).not.toThrow();
+    }
   });
 });
 
@@ -258,15 +275,25 @@ describe("Captain's mandatory default dry-run policy across mutating commands", 
   });
 });
 
-describe("api passthrough is open while dedicated commands keep their gates", () => {
+describe("named and raw writes obey the same switches", () => {
   it.each([
-    [["schedule", "edit", "30", "--disabled", "--confirm"], "CONFIG_WRITES_DISABLED"],
-    [["credential", "delete", "5", "--confirm"], "DELETE_WRITES_DISABLED"],
-  ])("refuses dedicated %j with %s when no gate is set", async (argv, code) => {
-    const run = await runCli(argv, { env: {} });
+    [["schedule", "edit", "30", "--disabled", "--confirm"], "AWX_AXI_ALLOW_CONFIG_WRITES", "CONFIG_WRITES_DISABLED"],
+    [["credential", "delete", "5", "--confirm"], "AWX_AXI_ALLOW_DELETES", "DELETE_WRITES_DISABLED"],
+  ])("refuses dedicated %j when %s is false, and in a hosted run without it", async (argv, name, code) => {
+    for (const env of [{ [name]: "false" }, { AWX_AXI_HOSTED: "1" }]) {
+      const run = await runCli(argv, { env });
+      expect(run.stdout).toContain(code);
+      expect(run.transport.requests.every((r: RecordedRequest) => r.method === "GET")).toBe(true);
+    }
+  });
 
+  it.each([
+    [["api", "patch", "schedules/30/"], "AWX_AXI_ALLOW_CONFIG_WRITES", "CONFIG_WRITES_DISABLED"],
+    [["api", "delete", "credentials/5/"], "AWX_AXI_ALLOW_DELETES", "DELETE_WRITES_DISABLED"],
+  ])("refuses raw %j before sending when %s is false", async (argv, name, code) => {
+    const run = await runCli(argv, { env: { [name]: "false" } });
     expect(run.stdout).toContain(code);
-    expect(run.transport.requests.every((r: RecordedRequest) => r.method === "GET")).toBe(true);
+    expect(run.transport.requests).toEqual([]);
   });
 
   it.each([[["schedule", "edit", "30", "--disabled"]], [["credential", "delete", "5"]]])("previews dedicated %j without --confirm", async (argv) => {
@@ -282,11 +309,13 @@ describe("api passthrough is open while dedicated commands keep their gates", ()
       body: { id: 30, type: "schedule", name: "nightly", enabled: true, rrule: "DTSTART:20260701T010000Z RRULE:FREQ=DAILY;INTERVAL=1" },
     }],
     [["api", "delete", "credentials/5/"], "DELETE", "credentials/5/", { status: 204 }],
-  ] as const)("sends passthrough %j with no gate set", async (argv, method, route, response) => {
-    const run = await runCli([...argv], { env: {}, script: [response] });
+  ] as const)("sends passthrough %j with no gate set, also in a hosted run", async (argv, method, route, response) => {
+    for (const env of [{}, { AWX_AXI_HOSTED: "1" }]) {
+      const run = await runCli([...argv], { env, script: [response] });
 
-    expect(run.exitCode).toBe(0);
-    expect(run.transport.requests).toMatchObject([{ method, route }]);
-    expect(run.stdout).toContain(`status: ${response.status}`);
+      expect(run.exitCode).toBe(0);
+      expect(run.transport.requests).toMatchObject([{ method, route }]);
+      expect(run.stdout).toContain(`status: ${response.status}`);
+    }
   });
 });
